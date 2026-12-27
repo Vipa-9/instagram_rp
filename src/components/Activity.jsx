@@ -12,6 +12,7 @@ const TEXTS = {
   reply: 'a répondu à ton commentaire.',
   mention: 't\'a mentionné(e).',
   commentMention: 't\'a mentionné(e) en commentaire.',
+  storyMention: 't\'a mentionné(e) dans sa story.',
   follow: 's\'est abonné(e) à ton compte.',
   accept: 'a accepté ta demande.',
 }

@@ -11,6 +11,7 @@ import { go } from '../router'
 import { hasUnseen } from '../seen'
 import { useSession } from '../session-context'
 import { DeleteCharacter } from './DeleteCharacter'
+import { StoryLayers } from './StoryLayers'
 import { PostGrid } from './PostGrid'
 import { Avatar, CharacterRow, Empty, Modal, RichText, Spinner, Verified } from './ui'
 
@@ -205,5 +206,5 @@ function Archive({ me, openStories }) {
 
 function ArchivePhoto({ story }) {
   const { photo } = useStoryMedia(story)
-  return photo ? <img src={photo.url} alt="" /> : null
+  return photo ? <span className="story-frame"><img src={photo.url} alt="" /><StoryLayers layers={photo.layers} /></span> : null
 }

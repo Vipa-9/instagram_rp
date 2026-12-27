@@ -5,6 +5,7 @@ import { ago } from '../format'
 import { useStoryMedia } from '../images'
 import { useSession } from '../session-context'
 import { hasUnseen, markSeen } from '../seen'
+import { StoryLayers } from './StoryLayers'
 import { Avatar, Name, RichText, Spinner } from './ui'
 
 const DURATION = 6000
@@ -98,13 +99,14 @@ export function StoryViewer({ groups, start, close }) {
 
   return (
     <dialog ref={dialog} className="viewer" aria-label="Story" onCancel={(e) => { e.preventDefault(); close() }}>
-      <div className="story">
+      <div className="story story-frame" onClick={(e) => e.target.closest('a') && close()}>
         {photo && <img src={photo.url} alt="" className="backdrop" />}
         {photo ? <img src={photo.url} alt="" className="picture" /> : failed ? <p>Story indisponible</p> : <Spinner />}
         <div
           className="touch" onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)}
           onClick={(e) => move(e.nativeEvent.offsetX < e.currentTarget.clientWidth / 3 ? -1 : 1)}
         />
+        {photo && <StoryLayers layers={photo.layers} links />}
         <div className="story-head">
           <div className="bars">
             {group.stories.map((item, i) => (
@@ -123,7 +125,7 @@ export function StoryViewer({ groups, start, close }) {
             <button type="button" className="icon" onClick={close} aria-label="Fermer"><FiX /></button>
           </div>
         </div>
-        {photo?.text && <div className="story-text"><span onClick={(e) => e.target.closest('button') && close()}><RichText text={photo.text} /></span></div>}
+        {photo?.text && <div className="story-text"><span><RichText text={photo.text} /></span></div>}
       </div>
       <button type="button" className="arrow left" onClick={() => move(-1)} aria-label="Story précédente"><FiChevronLeft /></button>
       <button type="button" className="arrow right" onClick={() => move(1)} aria-label="Story suivante"><FiChevronRight /></button>

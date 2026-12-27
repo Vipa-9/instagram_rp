@@ -25,7 +25,8 @@ export function Name({ character }) {
 export const Verified = () => <MdVerified className="verified" title="Compte vérifié" />
 
 // Texte avec @mentions cliquables et #hashtags colorés.
-export function RichText({ text }) {
+// Sans `links`, les mentions sont colorées mais pas cliquables (aperçus).
+export function RichText({ text, links = true }) {
   const { characters } = useSession()
   const pattern = new RegExp(`${MENTION.source}|#[\\p{L}\\d_]+`, 'giu')
   const parts = []
@@ -34,7 +35,9 @@ export function RichText({ text }) {
     parts.push(text.slice(last, match.index))
     const target = match[1] && characters.find((c) => c.username === match[1].toLowerCase())
     parts.push(target
-      ? <button type="button" key={match.index} className="tag" onClick={() => go(`u/${target.username}`)}>{match[0]}</button>
+      ? links
+        ? <a key={match.index} className="tag" href={`#/u/${target.username}`}>{match[0]}</a>
+        : <span key={match.index} className="tag">{match[0]}</span>
       : match[0][0] === '#' ? <span key={match.index} className="tag">{match[0]}</span> : match[0])
     last = match.index + match[0].length
   }

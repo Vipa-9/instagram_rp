@@ -245,10 +245,13 @@ service cloud.firestore {
           || (canView(cid) && (resource.data.open == true || resource.data.expiresAt > request.time));
         allow list: if owns(cid);
         allow create: if owns(cid)
-          && request.resource.data.keys().hasOnly(['photoId', 'text', 'open', 'expiresAt'])
+          && request.resource.data.keys().hasOnly(['photoId', 'text', 'design', 'open', 'expiresAt'])
           && request.resource.data.photoId is string
           && request.resource.data.photoId.matches('^[A-Za-z0-9_-]{8,64}$')
           && request.resource.data.text is string && request.resource.data.text.size() <= 300
+          // Textes placés dans l'éditeur (JSON), relus avec contrôle par le site.
+          && request.resource.data.get('design', '') is string
+          && request.resource.data.get('design', '').size() <= 12000
           && request.resource.data.open == false
           && request.resource.data.expiresAt is timestamp;
         allow update: if owns(cid) && changed().hasOnly(['open'])
@@ -260,7 +263,7 @@ service cloud.firestore {
       match /notifications/{id} {
         allow read, delete: if owns(cid);
         allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'read', 'createdAt'])
-          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'follow', 'accept']
+          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'follow', 'accept']
           && request.resource.data.from != cid
           && owns(request.resource.data.from)
           && request.resource.data.read == false

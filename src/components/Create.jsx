@@ -5,11 +5,14 @@ import { createPost, createStory } from '../data'
 import { openPhoto } from '../images'
 import { go } from '../router'
 import { useSession } from '../session-context'
+import { WHOLE as WHOLE_STORY } from '../story-design'
 import { Cropper } from './Cropper'
 import { MentionInput } from './MentionInput'
+import { StoryEditor } from './StoryEditor'
 import { Avatar, Modal } from './ui'
 
 const FORMATS = [['original', 'Original'], [1, 'Carré'], [3 / 4, 'Portrait'], [1.91, 'Paysage']]
+const NEW_DESIGN = { place: WHOLE_STORY, background: 'flou', layers: [] }
 const WHOLE = { zoom: 1, x: 0.5, y: 0.5 }
 
 export function Create({ close }) {
@@ -18,6 +21,7 @@ export function Create({ close }) {
   const [photos, setPhotos] = useState([]) // { file, url, width, height, view }
   const [selected, setSelected] = useState(0)
   const [format, setFormat] = useState('original')
+  const [design, setDesign] = useState(NEW_DESIGN)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const story = kind === 'story'
@@ -37,6 +41,7 @@ export function Create({ close }) {
     const added = (await Promise.all(images.slice(0, max).map(openPhoto)))
       .map((p) => ({ ...p, view: format === 'original' ? WHOLE : filled(p, format) }))
     setPhotos((current) => (story ? added.slice(0, 1) : [...current, ...added].slice(0, max)))
+    if (story) setDesign((d) => ({ ...d, place: WHOLE_STORY })) // les textes déjà écrits restent
     if (!story && added.length) setSelected(Math.min(photos.length, max - 1))
   })
   const remove = (url) => {
@@ -61,7 +66,7 @@ export function Create({ close }) {
     e.preventDefault()
     setBusy(true)
     const sent = await attempt(
-      () => (story ? createStory(me, list[0].file, text) : createPost(
+      () => (story ? createStory(me, list[0], design, characters) : createPost(
         me, list.map((p) => ({ file: p.file, crop: cropRect(clampView(p.view, p, ratio), p, ratio) })), ratio, text, characters,
       )),
       story ? 'Story publiée pour 24 h.' : 'Publication partagée.',
@@ -73,7 +78,7 @@ export function Create({ close }) {
   }
 
   return (
-    <Modal title="Créer" close={() => !busy && close()}>
+    <Modal title="Créer" close={() => !busy && close()} className={story && photo ? 'wide-modal' : ''}>
       <form className="form" onSubmit={send} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files) }}>
         <p className="as"><Avatar character={me} size={28} /> <strong>{me.username}</strong>{me.private && <span className="muted">compte privé</span>}</p>
         <div className="tabs" role="tablist">
@@ -94,26 +99,29 @@ export function Create({ close }) {
             </div>
           </div>
         )}
-        <div className={`previews ${!story && photo ? 'strip' : ''}`}>
-          {list.map(({ url }, i) => (
-            <figure key={url} className={!story && i === index ? 'on' : ''}>
-              <button type="button" className="preview" onClick={() => setSelected(i)} aria-label={`Régler la photo ${i + 1}`} disabled={story}>
+        {story && photo && <StoryEditor key={photo.url} photo={photo} design={design} onChange={setDesign} />}
+        <div className={`previews ${photo ? 'strip' : ''}`}>
+          {!story && list.map(({ url }, i) => (
+            <figure key={url} className={i === index ? 'on' : ''}>
+              <button type="button" className="preview" onClick={() => setSelected(i)} aria-label={`Régler la photo ${i + 1}`}>
                 <img src={url} alt="" />
               </button>
               <button type="button" className="icon" aria-label={`Retirer la photo ${i + 1}`} onClick={() => remove(url)}><FiX /></button>
             </figure>
           ))}
-          {list.length < max && (
-            <label className="drop">
-              <FiImage /><span>{list.length ? 'Ajouter' : 'Choisir, déposer ou coller une image'}</span>
+          {(story || list.length < max) && (
+            <label className={`drop ${story && photo ? 'replace' : ''}`}>
+              <FiImage /><span>{!photo ? 'Choisir, déposer ou coller une image' : story ? 'Changer la photo' : 'Ajouter'}</span>
               <input type="file" accept="image/*" multiple={!story} hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
             </label>
           )}
         </div>
-        <MentionInput
-          multiline rows={story ? 2 : 4} maxLength={story ? 300 : 2200} value={text} onChange={setText}
-          label={story ? 'Texte de la story' : 'Légende'} placeholder={story ? 'Texte (facultatif)' : 'Écris une légende… @pseudo pour mentionner'}
-        />
+        {!story && (
+          <MentionInput
+            multiline rows={4} maxLength={2200} value={text} onChange={setText}
+            label="Légende" placeholder="Écris une légende… @pseudo pour mentionner"
+          />
+        )}
         <button className="primary" disabled={busy || !list.length}>{busy ? 'Envoi…' : story ? 'Publier la story' : 'Partager'}</button>
       </form>
     </Modal>

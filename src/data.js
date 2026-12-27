@@ -6,7 +6,8 @@ import {
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import { accountCreationAuth, db } from './firebase'
-import { makeThumb, uploadPhoto } from './images'
+import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
+import { writeDesign } from './story-design'
 
 export const DAY = 24 * 60 * 60 * 1000
 export const USERNAME = /^[a-z0-9._]{1,30}$/
@@ -244,17 +245,21 @@ export const toggleCommentLike = (post, comment, me, liked) =>
 
 // ---------- Stories ----------
 
-export async function createStory(me, file, text) {
-  const photoId = await uploadPhoto(file, me.username)
+// `design` : { place, background, layers }, voir story-design.js.
+export async function createStory(me, photo, design, characters) {
+  const photoId = await uploadBlob(await composeStory(photo, design), me.username)
   const ref = doc(sub(me.id, 'stories'))
   const expiresAt = Timestamp.fromMillis(Date.now() + DAY)
   const batch = writeBatch(db)
-  batch.set(subDoc(me.id, 'storyMedia', ref.id), { photoId, text: text.trim(), open: false, expiresAt })
+  batch.set(subDoc(me.id, 'storyMedia', ref.id), {
+    photoId, text: '', design: writeDesign(design.layers), open: false, expiresAt,
+  })
   batch.set(ref, {
     authorId: me.id, visibility: me.private ? 'private' : 'public',
     highlight: '', createdAt: serverTimestamp(), expiresAt,
   })
   await batch.commit()
+  notifyMentions('storyMention', design.layers.map((l) => l.text).join('\n'), me, characters, me.id, null)
 }
 
 export async function setHighlight(story, title) {

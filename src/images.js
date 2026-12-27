@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { doc, getDoc } from 'firebase/firestore'
 import { cloudinaryConfig } from './cloudinary-config'
 import { db, emulated } from './firebase'
+import { photoSize, readDesign } from './story-design'
 
 const { cloudName, uploadPreset } = emulated ? { cloudName: 'demo-local', uploadPreset: 'demo' } : cloudinaryConfig
 
@@ -27,7 +28,8 @@ export async function openPhoto(file) {
     URL.revokeObjectURL(image.src)
     throw unreadable(file)
   }
-  return { file, url: image.src, width: image.naturalWidth, height: image.naturalHeight }
+  const { naturalWidth: width, naturalHeight: height } = image
+  return { file, url: image.src, width, height, blur: draw(image, { x: 0, y: 0, width, height }, 18, 32, true).toDataURL() }
 }
 
 // Dessine la partie `crop` de la photo (par défaut, toute la photo).
@@ -72,6 +74,35 @@ async function compressPhoto(file, area, maxBytes = 200_000) {
   }
 }
 
+// Fond la photo placée par l'éditeur et son fond en une image de story 1080 × 1920.
+export async function composeStory(photo, { place, background }) {
+  const bitmap = await decode(photo.file)
+  const canvas = document.createElement('canvas')
+  canvas.width = 1080
+  canvas.height = 1920
+  const ctx = canvas.getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
+  if (background === 'flou') {
+    // Une miniature très agrandie fait le flou (ctx.filter manque sur Safari).
+    ctx.drawImage(draw(bitmap, whole(bitmap), 18, 32, true), 0, 0, canvas.width, canvas.height)
+  } else {
+    ctx.fillStyle = background
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  const full = photoSize(photo)
+  const width = full.width * place.size * canvas.width
+  const height = full.height * place.size * canvas.height
+  ctx.translate(place.x * canvas.width, place.y * canvas.height)
+  ctx.rotate((place.angle * Math.PI) / 180)
+  ctx.drawImage(bitmap, -width / 2, -height / 2, width, height)
+  let blob
+  for (const quality of [0.85, 0.75, 0.65, 0.5]) {
+    blob = await encode(canvas, quality)
+    if (blob.size <= 250_000) break
+  }
+  return blob
+}
+
 async function squareDataUrl(file, area, size, maxLength) {
   const bitmap = await decode(file)
   const canvas = draw(bitmap, area ?? whole(bitmap), size, size, true)
@@ -91,9 +122,10 @@ export const makeThumb = (file, crop) => squareDataUrl(file, crop, 320, 45_000)
 
 // Envoie la photo réduite à Cloudinary, rangée dans un dossier par personnage.
 // Son identifiant est aléatoire : seul Firestore, protégé par les règles, le donne.
-export async function uploadPhoto(file, username, crop) {
+export const uploadPhoto = async (file, username, crop) => uploadBlob(await compressPhoto(file, crop), username)
+
+export async function uploadBlob(blob, username) {
   if (!cloudName || !uploadPreset) throw new Error('Cloudinary n\'est pas configuré : voir src/cloudinary-config.js.')
-  const blob = await compressPhoto(file, crop)
   const form = new FormData()
   form.append('file', blob, 'photo')
   form.append('upload_preset', uploadPreset)
@@ -117,11 +149,12 @@ function loadStory({ authorId, id }) {
   if (!loaded.has(id)) {
     const promise = getDoc(doc(db, 'characters', authorId, 'storyMedia', id)).then(async (snap) => {
       if (!snap.exists()) throw new Error('Story introuvable')
-      const { photoId, text } = snap.data()
+      const { photoId, text, design } = snap.data()
       const image = new Image()
       image.src = photoUrl(photoId)
       await image.decode()
-      return { url: image.src, text }
+      // Les stories d'avant l'éditeur n'ont qu'un `text`, affiché en bas.
+      return { url: image.src, text, layers: readDesign(design) }
     })
     promise.catch(() => loaded.delete(id))
     loaded.set(id, promise)
