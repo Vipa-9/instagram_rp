@@ -5,7 +5,7 @@ import {
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
-import { tellCharacter, tellCounts, tellNewPost, tellPost } from './discord'
+import { tellCharacter, tellComment, tellCounts, tellNewPost, tellPost } from './discord'
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
@@ -282,6 +282,7 @@ export async function addComment(post, me, text, replyTo, characters) {
   if (replyTo) notify(replyTo.authorId, me.id, 'reply', post)
   if (replyTo?.authorId !== post.authorId) notify(post.authorId, me.id, 'comment', post)
   notifyMentions('commentMention', text, me, characters, post.authorId, post.id, told)
+  tellComment(post.authorId, post.id, ref.id)
   tellCounts(post.authorId, post.id)
 }
 
@@ -291,6 +292,7 @@ export async function deleteComment(post, comment) {
   batch.delete(doc(postRef, 'comments', comment.id))
   batch.update(postRef, { commentCount: increment(-1), lastCommentId: comment.id })
   await batch.commit()
+  tellComment(post.authorId, post.id, comment.id)
   tellCounts(post.authorId, post.id)
 }
 

@@ -180,6 +180,55 @@ test('commentaire : fenêtre, puis affichage dans le salon', async () => {
   assert.match(shown(), /Trop bien/)
 })
 
+test('commentaire du site : un message en réponse, une seule fois, puis retiré', async () => {
+  const { c, p, ref } = await publish('dA')
+  const comment = ref.collection('comments').doc()
+  await comment.set({ authorId: bob, text: 'Depuis le site', parentId: null, likes: [], createdAt: new Date() })
+  const body = { action: 'commentaire', cid: c, pid: p, id: comment.id }
+  await Promise.all([1, 2].map(() => fromSite('bob', body)))
+  await wait('message', () => messages.size === 2)
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(messages.size, 2)
+  const [first, second] = [...messages.keys()]
+  assert.equal(messages.get(second).message_reference.message_id, first)
+
+  // Répondre depuis Discord : rangé sous le commentaire, et prévenu.
+  const button = `reply:${c}:${p}:${comment.id}`
+  assert.equal((await (await click('dA', button)).json()).type, 9)
+  answers = []
+  await post({ type: 5, member: member('dA'), data: { custom_id: button, components: [{ component: { value: 'Merci' } }] } })
+  assert.match(await wait('réponse', () => answers[0]), /publié/)
+  assert.equal([...messages.values()].at(-1).message_reference.message_id, second)
+  const reply = (await ref.collection('comments').where('text', '==', 'Merci').get()).docs[0].data()
+  assert.equal(reply.parentId, comment.id)
+  assert.equal((await db.collection(`characters/${bob}/notifications`).where('type', '==', 'reply').get()).size, 1)
+
+  await comment.delete()
+  await fromSite('bob', body)
+  await wait('retrait', () => messages.size === 2 && !shown().includes('Depuis le site'))
+  // Le compte devient privé : la publication et les commentaires partent.
+  await db.doc(`characters/${ana}`).update({ private: true })
+  await fromSite('ana', { action: 'perso', cid: ana })
+  await wait('salon vide', () => messages.size === 0)
+})
+
+test('commentaire : ancienne publication acceptée, compte privé jamais', async () => {
+  const add = async (cid, visibility) => {
+    const ref = db.collection(`characters/${cid}/posts`).doc()
+    await ref.set({ authorId: cid, caption: '', photos: ['photo00000001'], thumb: '', ratio: 1, visibility, likes: [], commentCount: 1, createdAt: new Date(0) })
+    const comment = ref.collection('comments').doc()
+    await comment.set({ authorId: bob, text: visibility, parentId: null, likes: [], createdAt: new Date() })
+    await fromSite('bob', { action: 'commentaire', cid, pid: ref.id, id: comment.id })
+  }
+  const secret = await addCharacter('secret', uidAna, { private: true })
+  await add(secret, 'private')
+  await add(ana, 'public')
+  await wait('message', () => messages.size)
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(messages.size, 1)
+  assert.match(shown(), /public/)
+})
+
 test('compte privé : rien dans le salon, et abonnement exigé', async () => {
   await db.doc(`characters/${ana}`).update({ private: true })
   const { c, p, ref, answer } = await publish('dA')

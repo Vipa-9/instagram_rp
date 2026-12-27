@@ -1,5 +1,5 @@
 // Le travail derrière chaque commande et chaque bouton, une fois Discord prévenu.
-import { quietly, syncCharacter, syncPost } from './channel.js'
+import { quietly, syncCharacter, syncComment, syncPost } from './channel.js'
 import { MAX_PHOTOS, UserError, postUrl } from './config.js'
 import { api, sleep } from './discord-api.js'
 import {
@@ -40,16 +40,17 @@ const who = (interaction) => interaction.member.user.id
 
 // Bouton « j'aime », ou fenêtre de commentaire envoyée.
 async function onPost(interaction) {
-  const [action, cid, pid] = interaction.data.custom_id.split(':')
+  const [action, cid, pid, replyId] = interaction.data.custom_id.split(':')
   const me = await activeCharacter(who(interaction))
   if (action === 'like') {
     // Même refusé, on resynchronise : la publication a pu disparaître du site.
     await toggleLike(cid, pid, me).finally(() => quietly(syncPost(cid, pid)))
     return
   }
-  if (action !== 'comment') return
+  if (action !== 'comment' && action !== 'reply') return
   const text = interaction.data.components?.[0]?.component?.value ?? ''
-  await addComment(cid, pid, me, text).finally(() => quietly(syncPost(cid, pid)))
+  const id = await addComment(cid, pid, me, text, replyId).finally(() => quietly(syncPost(cid, pid)))
+  await quietly(syncComment(cid, pid, id))
   return `Commentaire publié en tant que **@${me.username}**.`
 }
 

@@ -20,12 +20,12 @@ export async function POST(request) {
   }
 
   const customId = interaction.data.custom_id ?? ''
-  if (interaction.type === 3 && customId.startsWith('comment:')) {
+  if (interaction.type === 3 && /^(comment|reply):/.test(customId)) {
     return Response.json({
       type: 9,
       data: {
         custom_id: customId,
-        title: 'Commenter',
+        title: customId.startsWith('reply:') ? 'Répondre' : 'Commenter',
         components: [{
           type: 18, label: 'Ton commentaire',
           component: { type: 4, custom_id: 'texte', style: 2, max_length: MAX_COMMENT, required: true },

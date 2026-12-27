@@ -23,6 +23,8 @@ function tell(body) {
 
 export const tellNewPost = (cid, pid) => tell({ action: 'nouveau', cid, pid })
 export const tellPost = (cid, pid) => tell({ action: 'post', cid, pid })
+// Commentaire ajouté ou supprimé.
+export const tellComment = (cid, pid, id) => tell({ action: 'commentaire', cid, pid, id })
 export const tellCharacter = (cid) => tell({ action: 'perso', cid })
 
 // J'aime et commentaires en rafale : un seul appel par publication.

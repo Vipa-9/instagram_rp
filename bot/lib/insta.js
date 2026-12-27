@@ -159,18 +159,27 @@ export async function toggleLike(cid, pid, me) {
   return liked
 }
 
-export async function addComment(cid, pid, me, text) {
+// `replyId` : commentaire auquel on répond. Renvoie l'identifiant du nouveau.
+export async function addComment(cid, pid, me, text, replyId = null) {
   const body = text.trim()
   if (!body) throw new UserError('Ton commentaire est vide.')
   if (body.length > MAX_COMMENT) throw new UserError(`Commentaire trop long (${MAX_COMMENT} caractères maximum).`)
-  await db.runTransaction(async (t) => {
+  const comments = postRef(cid, pid).collection('comments')
+  const ref = comments.doc()
+  const replyTo = await db.runTransaction(async (t) => {
     const post = await readForAction(t, cid, pid, me)
-    const ref = post.ref.collection('comments').doc()
-    t.set(ref, { authorId: me.id, text: body, parentId: null, likes: [], createdAt: now() })
+    const target = replyId ? read(await t.get(comments.doc(replyId))) : null
+    if (replyId && !target) throw new UserError('Ce commentaire n\'existe plus.')
+    // Comme sur le site, les réponses se rangent toutes sous le premier commentaire.
+    const parentId = target ? target.parentId || target.id : null
+    t.set(ref, { authorId: me.id, text: body, parentId, likes: [], createdAt: now() })
     t.update(post.ref, { commentCount: FieldValue.increment(1), lastCommentId: ref.id })
+    return target
   })
-  await notify(cid, me.id, 'comment', cid, pid)
-  await notifyMentions('commentMention', body, me, cid, pid, [cid])
+  if (replyTo) await notify(replyTo.authorId, me.id, 'reply', cid, pid)
+  if (replyTo?.authorId !== cid) await notify(cid, me.id, 'comment', cid, pid)
+  await notifyMentions('commentMention', body, me, cid, pid, [cid, replyTo?.authorId])
+  return ref.id
 }
 
 // ---------- Modération ----------
