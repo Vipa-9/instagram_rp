@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { createServer } from 'node:http'
 import { after, before, beforeEach, test } from 'node:test'
+import { SignJWT, UnsecuredJWT } from 'jose'
 import sharp from 'sharp'
 
 const GUILD = 'g1'
@@ -50,6 +51,7 @@ const { db } = await import('../lib/firebase.js')
 const discord = await import('../api/discord.js')
 const site = await import('../api/site.js')
 const avatar = await import('../api/avatar.js')
+const { verifyToken } = await import('../lib/token.js')
 
 const wait = async (what, check) => {
   for (let i = 0; i < 100; i++) {
@@ -219,6 +221,21 @@ test('le site publie une seule fois, puis supprime', async () => {
   await ref.delete()
   await fromSite('ana', { action: 'post', ...body })
   await wait('suppression', () => messages.size === 0)
+})
+
+test('connexion du site : seule une vraie signature du bon projet passe', async () => {
+  const google = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const make = ({ project = 'rp', key = google.privateKey, exp = '1h', sub = 'joueur' } = {}) => new SignJWT({})
+    .setProtectedHeader({ alg: 'RS256' }).setSubject(sub).setIssuedAt().setExpirationTime(exp)
+    .setAudience(project).setIssuer(`https://securetoken.google.com/${project}`).sign(key)
+  const check = async (token) => verifyToken(await token, 'rp', google.publicKey)
+  assert.equal(await check(make()), 'joueur')
+  await assert.rejects(check(make({ project: 'autre' })))
+  await assert.rejects(check(make({ key: other.privateKey })))
+  await assert.rejects(check(make({ exp: '-1h' })))
+  await assert.rejects(check(make({ sub: '' })))
+  await assert.rejects(check(new UnsecuredJWT({ sub: 'joueur' }).setAudience('rp').encode()))
 })
 
 test('liaison par code, une seule fois, un seul joueur', async () => {
