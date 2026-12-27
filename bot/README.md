@@ -1,0 +1,56 @@
+# Bot Discord d'Instagram RP
+
+Publie les photos du site dans un salon Discord, et permet de publier, aimer et commenter depuis Discord.
+C'est un petit projet Vercel gratuit, à part du site, qui reste sur GitHub Pages.
+
+- **Site → Discord** : après chaque action, le site envoie au bot l'identifiant de la publication. Le bot relit Firestore et met le salon à jour.
+- **Discord → site** : le bot écrit dans Firestore avec une clé de compte de service. Elle contourne `firestore.rules` : c'est `lib/insta.js` qui vérifie les droits.
+- **Comptes privés** : leurs publications ne vont jamais dans le salon. Un compte qui devient privé en est retiré.
+- **Stories** : elles restent sur le site.
+
+Aucune règle ni index Firestore à redéployer.
+
+## Mise en route
+
+1. **Application Discord** : sur https://discord.com/developers/applications, crée une application réservée à ce bot (pas celle de Gazouille).
+   - *General Information* : note **Application ID** et **Public Key**.
+   - *Bot* : génère le **token**. Il ne se partage jamais.
+   - *OAuth2 > URL Generator* : coche `bot` et `applications.commands`, puis *Voir les salons*, *Envoyer des messages*, *Intégrer des liens* et *Voir les anciens messages*. Ouvre le lien pour inviter le bot.
+2. **Identifiants Discord** : active le mode développeur, puis clic droit > Copier l'identifiant sur le serveur et sur le salon des publications. Le bot doit pouvoir écrire dans ce salon.
+3. **Clé Firebase** : console Firebase > Paramètres du projet > **Comptes de service** > **Générer une nouvelle clé privée**.
+   Ce fichier donne tous les droits sur la base : ne le mets ni sur GitHub ni sur Discord.
+4. **Vercel** : importe le dépôt, avec **Root Directory** = `bot`. Dans *Environment Variables*, ajoute les variables de `.env.example`.
+   Sans accès au dépôt depuis Vercel : lance `npx vercel --prod` dans `bot/`, ajoute les variables, puis relance-le.
+   Pour `FIREBASE_SERVICE_ACCOUNT`, colle tout le contenu du fichier JSON. Déploie.
+5. **Relier Discord** : *General Information > Interactions Endpoint URL* : `https://ADRESSE-DU-BOT/api/discord`. Discord vérifie l'adresse à l'enregistrement.
+6. **Commandes** : copie `.env.example` en `.env`, remplis les valeurs Discord, puis dans `bot/` :
+
+   ```
+   npm install
+   npm run commandes
+   ```
+7. **Relier le site** : mets `https://ADRESSE-DU-BOT` dans `src/bot-config.js`, puis pousse sur `main`. Le bloc Discord apparaît dans la page Compte.
+
+Le bot reste affiché hors ligne dans la liste des membres : c'est normal, il n'a pas de connexion permanente.
+
+## Commandes
+
+| Commande | Effet |
+|---|---|
+| `/lier code` | Lie le compte joueur (code sur le site, page Compte) |
+| `/perso [actif]` | Liste ses personnages ou en change, ici et sur le site |
+| `/post photo [legende] [photo2…photo10]` | Publie avec le personnage actif, photos entières |
+| Boutons ❤️ et 💬 | Aimer, commenter avec le personnage actif |
+| `/mod supprimer lien` | Supprime une publication du site et du salon |
+| `/mod verifier perso` | Donne ou retire le badge vérifié |
+| `/mod quiest perso` | Montre le joueur derrière un personnage |
+
+`/mod` est réservé aux personnes qui peuvent gérer le serveur et aux admins du site. Pour un rôle staff : renseigne `DISCORD_STAFF_ROLE_ID`,
+puis autorise ce rôle dans Paramètres du serveur > Intégrations.
+
+## Bon à savoir
+
+- Le salon affiche les 3 derniers commentaires ; les autres sont sur le site.
+- Les publications d'avant l'arrivée du bot n'y sont pas envoyées.
+- Si le bot est en panne, le site continue de marcher, mais le salon peut prendre du retard. Un ❤️ ou un commentaire remet la publication à jour.
+- `npm test` lance les tests sur l'émulateur Firebase (il faut Java 21 ou plus récent), sans toucher aux vraies données.

@@ -18,4 +18,5 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
   },
+  { files: ['bot/**/*.{js,mjs}'], languageOptions: { globals: globals.node } },
 ])

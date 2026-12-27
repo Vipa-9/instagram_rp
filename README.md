@@ -37,6 +37,10 @@ Il faut Node 22.12 ou plus récent (`node -v`).
 8. **GitHub** : placer `deploy.yml` dans `.github/workflows/`, puis Settings > Pages > Source : **GitHub Actions**. Le dépôt doit être public pour Pages gratuit.
    Chaque push sur `main` publie ensuite le site.
 
+## Bot Discord
+
+Facultatif : voir [bot/README.md](bot/README.md).
+
 ## Travailler en local
 
 ```

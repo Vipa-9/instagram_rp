@@ -1,0 +1,276 @@
+// Lancé par « npm test » dans l'émulateur Firebase, avec un faux Discord et un
+// faux Cloudinary : rien ne touche aux vrais services.
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { createServer } from 'node:http'
+import { after, before, beforeEach, test } from 'node:test'
+import sharp from 'sharp'
+
+const GUILD = 'g1'
+const messages = new Map()
+const calls = []
+const uploads = []
+let answers = []
+let early404 = 0
+let nextId = 1
+
+const server = createServer(async (req, res) => {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const raw = Buffer.concat(chunks)
+  const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(body ? JSON.stringify(body) : undefined) }
+  const { method, url } = req
+  if (url.startsWith('/cdn/')) return res.end(url.includes('casse') ? 'pas une image' : photo)
+  if (url.startsWith('/v1_1/')) { uploads.push(raw); return send(200, { public_id: `photo${String(uploads.length).padStart(8, '0')}` }) }
+  calls.push(`${method} ${url}`)
+  const body = raw.length ? JSON.parse(raw) : null
+  if (url.startsWith('/webhooks/')) {
+    if (early404-- > 0) return send(404, { code: 10015 })
+    answers.push(body.content)
+    return send(200, {})
+  }
+  const id = /messages\/(\w+)$/.exec(url)?.[1]
+  if (method === 'POST') { const mid = `m${nextId++}`; messages.set(mid, body); return send(200, { id: mid }) }
+  if (!messages.has(id)) return send(404, { code: 10008 })
+  if (method === 'DELETE') { messages.delete(id); return send(204) }
+  messages.set(id, body)
+  send(200, { id })
+})
+await new Promise((done) => server.listen(0, '127.0.0.1', done))
+const fake = `http://127.0.0.1:${server.address().port}`
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+Object.assign(process.env, {
+  DISCORD_API_BASE: fake, CLOUDINARY_API_BASE: fake, DISCORD_CDN_BASE: `${fake}/cdn`, BOT_URL: 'https://bot.test',
+  DISCORD_PUBLIC_KEY: publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex'),
+  DISCORD_BOT_TOKEN: 'faux', DISCORD_GUILD_ID: GUILD, DISCORD_CHANNEL_ID: 'c1',
+})
+const photo = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#369' } }).jpeg().toBuffer()
+const { db } = await import('../lib/firebase.js')
+const discord = await import('../api/discord.js')
+const site = await import('../api/site.js')
+const avatar = await import('../api/avatar.js')
+
+const wait = async (what, check) => {
+  for (let i = 0; i < 100; i++) {
+    const value = await check()
+    if (value) return value
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  assert.fail(`rien reçu : ${what}`)
+}
+
+function post(interaction, { forged = false } = {}) {
+  const body = JSON.stringify({ application_id: 'app', token: 'jeton', guild_id: GUILD, ...interaction })
+  const time = '1700000000'
+  return discord.POST(new Request('https://bot.test/api/discord', {
+    method: 'POST', body: forged ? body.replace('app', 'pap') : body,
+    headers: { 'x-signature-timestamp': time, 'x-signature-ed25519': sign(null, Buffer.from(time + body), privateKey).toString('hex') },
+  }))
+}
+const member = (id, permissions = '0') => ({ user: { id }, roles: [], permissions })
+async function command(user, name, options = {}, { sub, permissions, attachments } = {}) {
+  answers = []
+  const list = Object.entries(options).map(([key, value]) => ({ name: key, value }))
+  await post({ type: 2, member: member(user, permissions), data: { name, options: sub ? [{ name: sub, options: list }] : list, resolved: { attachments } } })
+  return wait(`/${name}`, () => answers[0])
+}
+const click = (user, id) => post({ type: 3, member: member(user), data: { custom_id: id } })
+
+const cid = (name) => `${name.replace(/\W|_/g, '')}0000000000000000`.slice(0, 20)
+async function addCharacter(username, uid, extra = {}) {
+  const id = cid(username)
+  await db.doc(`characters/${id}`).set({ username, displayName: username, bio: '', avatar: '', private: false, verified: false, ...extra })
+  await db.doc(`usernames/${username}`).set({ cid: id })
+  await db.doc(`owners/${id}`).set({ uid })
+  return id
+}
+const photos = { 1: { url: 'https://cdn.discordapp.com/a.jpg', size: 10 }, 2: { url: 'https://cdn.discordapp.com/b.jpg', size: 10 } }
+async function publish(user, legende = 'Salut') {
+  const answer = await command(user, 'post', { photo: '1', legende }, { attachments: photos })
+  const [, c, p] = /#\/p\/(\w+)\/(\w+)/.exec(answer) ?? assert.fail(answer)
+  return { c, p, ref: db.doc(`characters/${c}/posts/${p}`), answer }
+}
+const shown = () => JSON.stringify([...messages.values()])
+
+// Connexions Firebase de l'émulateur, pour appeler le bot comme le fait le site.
+const tokens = {}
+async function login(name) {
+  const response = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=x`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: `${name}@test.local`, password: 'secret1', returnSecureToken: true }),
+  })
+  const { idToken, localId } = await response.json()
+  tokens[name] = idToken
+  return localId
+}
+const fromSite = (name, body) => site.POST(new Request('https://bot.test/api/site', {
+  method: 'POST', body: JSON.stringify(body),
+  headers: { Authorization: `Bearer ${tokens[name]}`, Origin: 'https://vipa-9.github.io' },
+}))
+
+let ana, bob, uidAna, uidBob
+before(async () => {
+  uidAna = await login('ana')
+  uidBob = await login('bob')
+  await login('intrus')
+})
+beforeEach(async () => {
+  for (const name of await db.listCollections()) await db.recursiveDelete(name)
+  messages.clear(); calls.length = 0; uploads.length = 0; answers = []; early404 = 0
+  ana = await addCharacter('ana_b', uidAna)
+  bob = await addCharacter('bob', uidBob)
+  await db.doc(`players/${uidAna}`).set({ login: 'ana', admin: false, active: ana, discordId: 'dA' })
+  await db.doc(`players/${uidBob}`).set({ login: 'bob', admin: false, active: bob, discordId: 'dB' })
+})
+after(() => server.close())
+
+test('signature, ping et serveur étranger', async () => {
+  assert.equal((await post({ type: 1 }, { forged: true })).status, 401)
+  assert.deepEqual(await (await post({ type: 1 })).json(), { type: 1 })
+  const other = await (await post({ type: 2, guild_id: 'autre', member: member('dA', '8'), data: { name: 'mod' } })).json()
+  assert.match(other.data.content, /serveur du RP/)
+})
+
+test('/post écrit la même chose que le site et publie dans le salon', async () => {
+  const answer = await command('dA', 'post', { photo: '1', photo3: '2', legende: 'Coucou @bob [clic](https://x.fr)' }, { attachments: photos })
+  const pid = answer.split('/').at(-1)
+  const data = (await db.doc(`characters/${ana}/posts/${pid}`).get()).data()
+  assert.deepEqual(Object.keys(data).sort(), ['authorId', 'caption', 'commentCount', 'createdAt', 'likes', 'photos', 'ratio', 'thumb', 'visibility'])
+  assert.equal(data.photos.length, 2)
+  assert.equal(data.ratio, 1.5)
+  assert.equal(data.visibility, 'public')
+  assert.match(data.thumb, /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/)
+  assert.ok(data.thumb.length <= 60000)
+  assert.ok(uploads.every((u) => u.length < 210_000))
+  assert.equal(messages.size, 1)
+  assert.match(shown(), /ana\\\\_b/)
+  assert.doesNotMatch(shown(), /[^\\]\]\(https:\/\/x\.fr/)
+  const told = (await db.collection(`characters/${bob}/notifications`).get()).docs[0].data()
+  assert.equal(told.type, 'mention')
+})
+
+test('photo illisible : rien n\'est publié', async () => {
+  const answer = await command('dA', 'post', { photo: '1' }, { attachments: { 1: { url: 'https://cdn.discordapp.com/casse.jpg', size: 9 } } })
+  assert.match(answer, /illisible/)
+  assert.match(await command('dA', 'post', { photo: '1' }, { attachments: { 1: { url: 'http://169.254.169.254/x', size: 9 } } }), /illisible/)
+  assert.equal(uploads.length + messages.size, 0)
+})
+
+test('j\'aime : ajoute, retire, met le compteur à jour et prévient', async () => {
+  const { c, p, ref } = await publish('dA')
+  await click('dB', `like:${c}:${p}`)
+  await wait('compteur', () => shown().includes('"label":"1"'))
+  assert.deepEqual((await ref.get()).data().likes, [bob])
+  assert.ok((await db.doc(`characters/${ana}/notifications/like_${bob}_${p}`).get()).exists)
+  await click('dB', `like:${c}:${p}`)
+  await wait('retrait', async () => !(await ref.get()).data().likes.length)
+})
+
+test('commentaire : fenêtre, puis affichage dans le salon', async () => {
+  const { c, p, ref } = await publish('dA')
+  assert.equal((await (await click('dB', `comment:${c}:${p}`)).json()).type, 9)
+  answers = []
+  early404 = 1 // Discord répond d'abord 404
+  await post({ type: 5, member: member('dB'), data: { custom_id: `comment:${c}:${p}`, components: [{ component: { value: 'Trop bien' } }] } })
+  assert.match(await wait('réponse', () => answers[0]), /Commentaire publié/)
+  assert.equal((await ref.get()).data().commentCount, 1)
+  assert.match(shown(), /Trop bien/)
+})
+
+test('compte privé : rien dans le salon, et abonnement exigé', async () => {
+  await db.doc(`characters/${ana}`).update({ private: true })
+  const { c, p, ref, answer } = await publish('dA')
+  assert.match(answer, /privé/)
+  assert.equal((await ref.get()).data().visibility, 'private')
+  assert.equal(messages.size, 0)
+  answers = []
+  await click('dB', `like:${c}:${p}`)
+  assert.match(await wait('refus', () => answers[0]), /privé/)
+  await db.doc(`characters/${ana}/followers/${bob}`).set({ status: 'pending' })
+  answers = []
+  await click('dB', `like:${c}:${p}`)
+  assert.match(await wait('refus', () => answers[0]), /privé/)
+  await db.doc(`characters/${ana}/followers/${bob}`).set({ status: 'accepted' })
+  await click('dB', `like:${c}:${p}`)
+  await wait('j\'aime', async () => (await ref.get()).data().likes.length === 1)
+  await fromSite('ana', { action: 'nouveau', cid: c, pid: p })
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(messages.size, 0)
+})
+
+test('devenir privé retire les messages du salon', async () => {
+  await publish('dA'); await publish('dA'); await publish('dB')
+  assert.equal(messages.size, 3)
+  await db.doc(`characters/${ana}`).update({ private: true })
+  assert.equal((await fromSite('ana', { action: 'perso', cid: ana })).status, 202)
+  await wait('retrait', () => messages.size === 1)
+})
+
+test('le site publie une seule fois, puis supprime', async () => {
+  const ref = db.collection(`characters/${ana}/posts`).doc()
+  await ref.set({ authorId: ana, caption: 'Du site', photos: ['photo00000001'], thumb: '', ratio: 1, visibility: 'public', likes: [], commentCount: 0, createdAt: new Date() })
+  const body = { cid: ana, pid: ref.id }
+  assert.equal((await fromSite('intrus', { action: 'nouveau', ...body })).status, 401)
+  await Promise.all([1, 2, 3].map(() => fromSite('ana', { action: 'nouveau', ...body })))
+  await wait('message', () => messages.size)
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(calls.filter((c) => c.startsWith('POST')).length, 1)
+  await ref.delete()
+  await fromSite('ana', { action: 'post', ...body })
+  await wait('suppression', () => messages.size === 0)
+})
+
+test('liaison par code, une seule fois, un seul joueur', async () => {
+  const response = await fromSite('bob', { action: 'code' })
+  assert.equal(response.headers.get('access-control-allow-origin'), 'https://vipa-9.github.io')
+  const { code } = await response.json()
+  assert.match(await command('dA', 'lier', { code: code.toLowerCase() }), /bob/)
+  assert.equal((await db.doc(`players/${uidBob}`).get()).data().discordId, 'dA')
+  assert.equal((await db.doc(`players/${uidAna}`).get()).data().discordId, undefined)
+  assert.match(await command('dZ', 'lier', { code }), /invalide/)
+  assert.match(await command('dZ', 'post', { photo: '1' }), /pas lié/)
+  await fromSite('bob', { action: 'delier' })
+  assert.match(await command('dA', 'perso'), /pas lié/)
+})
+
+test('/perso : seulement les siens, sauf admin', async () => {
+  await addCharacter('ana_c', uidAna)
+  assert.match(await command('dA', 'perso', { actif: '@bob' }), /pas à toi/)
+  assert.match(await command('dA', 'perso', { actif: '@Ana_c' }), /@ana_c/)
+  assert.match(await command('dA', 'perso'), /@ana_c \(actif\)/)
+  await db.doc(`players/${uidAna}`).update({ admin: true })
+  assert.match(await command('dA', 'perso', { actif: 'bob' }), /@bob/)
+  // Perso donné à un autre joueur entre-temps : on ne peut plus le jouer.
+  await db.doc(`players/${uidAna}`).update({ admin: false })
+  assert.match(await command('dA', 'post', { photo: '1' }), /Choisis d'abord/)
+})
+
+test('/mod réservé au staff', async () => {
+  const { c, p, ref } = await publish('dA')
+  const lien = `https://vipa-9.github.io/instagram_rp/#/p/${c}/${p}`
+  assert.match(await command('dB', 'mod', { lien }, { sub: 'supprimer' }), /Réservé/)
+  assert.match(await command('dX', 'mod', { perso: 'ana_b' }, { sub: 'quiest', permissions: '32' }), /<@dA>/)
+  assert.match(await command('dX', 'mod', { perso: 'ana_b' }, { sub: 'verifier', permissions: '8' }), /maintenant/)
+  assert.match(shown(), /☑️/)
+  assert.match(await command('dX', 'mod', { lien }, { sub: 'supprimer', permissions: '8' }), /supprimée/)
+  assert.equal((await ref.get()).exists, false)
+  assert.equal(messages.size, 0)
+})
+
+test('légende très longue : le message tient dans la limite Discord', async () => {
+  await publish('dA', '*'.repeat(2200))
+  const texts = []
+  JSON.stringify([...messages.values()], (key, value) => { if (value?.type === 10) texts.push(value.content); return value })
+  assert.ok(texts.join('').length < 4000)
+})
+
+test('avatar servi en image', async () => {
+  await db.doc(`characters/${ana}`).update({ avatar: `data:image/png;base64,${Buffer.from('abc').toString('base64')}` })
+  const response = await avatar.GET(new Request(`https://bot.test/api/avatar?perso=${ana}`))
+  assert.equal(response.headers.get('content-type'), 'image/png')
+  assert.equal(await response.text(), 'abc')
+  assert.equal((await avatar.GET(new Request(`https://bot.test/api/avatar?perso=${bob}`))).status, 404)
+  await publish('dA')
+  assert.match(shown(), /bot\.test\/api\/avatar\?perso=/)
+})

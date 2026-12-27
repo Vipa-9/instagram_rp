@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth'
 import { auth } from '../firebase'
 import { signIn } from '../data'
+import { getLinkCode, hasBot, unlinkDiscord } from '../discord'
 import { go } from '../router'
 import { useSession } from '../session-context'
 
@@ -44,6 +45,29 @@ export function LoginPage() {
   )
 }
 
+function DiscordLink() {
+  const { player, attempt } = useSession()
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async (action, done) => {
+    setBusy(true)
+    await attempt(action, done)
+    setBusy(false)
+  }
+  return (
+    <div className="form">
+      <h2 className="section">Discord</h2>
+      <p>{player.discordId
+        ? 'Ton Discord est lié : publie avec /post, et change de personnage avec /perso.'
+        : 'Lie ton Discord pour publier, aimer et commenter depuis le serveur.'}</p>
+      {code && !player.discordId && <p role="status">Tape ceci sur le serveur Discord dans les 10 minutes : <strong>/lier {code}</strong></p>}
+      {player.discordId
+        ? <button type="button" className="secondary" disabled={busy} onClick={() => run(async () => { await unlinkDiscord(); setCode('') }, 'Discord délié.')}>Délier mon Discord</button>
+        : <button type="button" className="secondary" disabled={busy} onClick={() => run(async () => setCode(await getLinkCode()))}>{code ? 'Nouveau code' : 'Lier mon Discord'}</button>}
+    </div>
+  )
+}
+
 export function AccountPage() {
   const { user, player, attempt, logout } = useSession()
   const [busy, setBusy] = useState(false)
@@ -63,6 +87,7 @@ export function AccountPage() {
     <div className="narrow">
       <h1 className="page-title">Mon compte joueur</h1>
       <p>{player ? <>Connecté(e) en tant que <strong>{player.login}</strong>.</> : 'Ce compte n\'a plus accès au site. Si l\'admin vient de réinitialiser ton mot de passe, déconnecte-toi puis reconnecte-toi avec le nouveau.'}</p>
+      {hasBot && player && <DiscordLink />}
       <form className="form" onSubmit={change}>
         <h2 className="section">Changer de mot de passe</h2>
         <input name="current" type="password" required placeholder="Mot de passe actuel" aria-label="Mot de passe actuel" autoComplete="current-password" />
