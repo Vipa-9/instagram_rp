@@ -5,6 +5,7 @@ import {
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
+import { tellCharacter, tellCounts, tellNewPost, tellPost } from './discord'
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
@@ -90,7 +91,10 @@ export async function resetPassword(player, password) {
 export const setPlayerAdmin = (uid, admin) => updateDoc(doc(db, 'players', uid), { admin })
 export const setActiveCharacter = (uid, cid) => updateDoc(doc(db, 'players', uid), { active: cid })
 export const setOwner = (cid, uid) => setDoc(doc(db, 'owners', cid), { uid })
-export const setVerified = (cid, verified) => updateDoc(characterRef(cid), { verified })
+export async function setVerified(cid, verified) {
+  await updateDoc(characterRef(cid), { verified })
+  tellCharacter(cid)
+}
 
 // ---------- Personnages ----------
 
@@ -121,6 +125,7 @@ export async function updateCharacter(before, profile) {
   }
   batch.update(characterRef(before.id), profile)
   await batch.commit()
+  tellCharacter(before.id) // devenu privé : ses publications quittent Discord
   await syncVisibility(before.id, profile.private)
 }
 
@@ -142,7 +147,7 @@ async function syncVisibility(cid, isPrivate) {
 
 export async function deleteCharacter(character) {
   const cid = character.id
-  for (const post of (await getDocs(sub(cid, 'posts'))).docs) await deletePost({ id: post.id, ...post.data() })
+  for (const post of (await getDocs(sub(cid, 'posts'))).docs) await erasePost({ id: post.id, ...post.data() })
   for (const name of ['stories', 'storyMedia', 'notifications']) {
     await inBatches((await getDocs(sub(cid, name))).docs, (batch, d) => batch.delete(d.ref))
   }
@@ -153,6 +158,7 @@ export async function deleteCharacter(character) {
   batch.delete(characterRef(cid))
   batch.delete(doc(db, 'owners', cid))
   await batch.commit()
+  tellCharacter(cid)
 }
 
 // Supprime un joueur et règle le sort de ses personnages. Son accès part en dernier :
@@ -225,15 +231,23 @@ export async function createPost(me, photos, ratio, caption, characters) {
     likes: [], commentCount: 0, createdAt: serverTimestamp(),
   })
   notifyMentions('mention', caption, me, characters, me.id, postRef.id)
+  tellNewPost(me.id, postRef.id)
   return postRef.id
 }
 
-export const editCaption = (post, caption) =>
-  updateDoc(subDoc(post.authorId, 'posts', post.id), { caption: caption.trim() })
+export async function editCaption(post, caption) {
+  await updateDoc(subDoc(post.authorId, 'posts', post.id), { caption: caption.trim() })
+  tellPost(post.authorId, post.id)
+}
 
 // Sans serveur, on ne peut pas effacer le fichier chez Cloudinary : il y reste,
 // à supprimer au besoin dans sa Media Library (dossier instagram-rp/<pseudo>).
 export async function deletePost(post) {
+  await erasePost(post)
+  tellPost(post.authorId, post.id)
+}
+
+async function erasePost(post) {
   const ref = subDoc(post.authorId, 'posts', post.id)
   const comments = await getDocs(collection(ref, 'comments'))
   await inBatches(comments.docs, (batch, d) => batch.delete(d.ref))
@@ -245,6 +259,7 @@ export async function toggleLike(post, me, liked) {
     likes: liked ? arrayRemove(me.id) : arrayUnion(me.id), lastLikeBy: me.id,
   })
   if (!liked) notify(post.authorId, me.id, 'like', post)
+  tellCounts(post.authorId, post.id)
 }
 
 // ---------- Commentaires ----------
@@ -267,6 +282,7 @@ export async function addComment(post, me, text, replyTo, characters) {
   if (replyTo) notify(replyTo.authorId, me.id, 'reply', post)
   if (replyTo?.authorId !== post.authorId) notify(post.authorId, me.id, 'comment', post)
   notifyMentions('commentMention', text, me, characters, post.authorId, post.id, told)
+  tellCounts(post.authorId, post.id)
 }
 
 export async function deleteComment(post, comment) {
@@ -275,6 +291,7 @@ export async function deleteComment(post, comment) {
   batch.delete(doc(postRef, 'comments', comment.id))
   batch.update(postRef, { commentCount: increment(-1), lastCommentId: comment.id })
   await batch.commit()
+  tellCounts(post.authorId, post.id)
 }
 
 export const toggleCommentLike = (post, comment, me, liked) =>
