@@ -1,0 +1,280 @@
+rules_version = '2';
+
+// Modèle
+//   players/{uid}        compte joueur : login, admin, active (perso incarné)
+//   owners/{cid}         quel joueur possède quel perso (jamais public)
+//   usernames/{pseudo}   réserve un pseudo unique
+//   characters/{cid}     profil public d'un perso
+//     followers, following, posts (+ comments), stories, storyMedia, notifications
+//
+// Créer un compte Firebase ne donne aucun droit : il faut un document
+// players/{uid}, que seul un admin peut écrire.
+
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // ---------- Identité ----------
+    function playerDoc() {
+      return /databases/$(db)/documents/players/$(request.auth.uid);
+    }
+    function isPlayer() {
+      return request.auth != null && exists(playerDoc());
+    }
+    function isAdmin() {
+      return isPlayer() && get(playerDoc()).data.admin == true;
+    }
+    function ownerDoc(cid) {
+      return /databases/$(db)/documents/owners/$(cid);
+    }
+    function ownsStrict(cid) {
+      return exists(ownerDoc(cid)) && get(ownerDoc(cid)).data.uid == request.auth.uid;
+    }
+    function owns(cid) {
+      return isPlayer() && (get(playerDoc()).data.admin == true || ownsStrict(cid));
+    }
+    // Pour la création d'un perso : le document owners est écrit dans le même lot.
+    function ownsAfter(cid) {
+      return isPlayer() && existsAfter(ownerDoc(cid))
+        && (get(playerDoc()).data.admin == true || getAfter(ownerDoc(cid)).data.uid == request.auth.uid);
+    }
+
+    // ---------- Visibilité ----------
+    function characterDoc(cid) {
+      return /databases/$(db)/documents/characters/$(cid);
+    }
+    function followerDoc(cid, fid) {
+      return /databases/$(db)/documents/characters/$(cid)/followers/$(fid);
+    }
+    // Le perso actuellement incarné est-il un abonné accepté ?
+    function activeFollows(cid) {
+      let me = get(playerDoc()).data.active;
+      return me is string && ownsStrict(me)
+        && exists(followerDoc(cid, me))
+        && get(followerDoc(cid, me)).data.status == 'accepted';
+    }
+    function canView(cid) {
+      return get(characterDoc(cid)).data.private == false
+        || owns(cid)
+        || (isPlayer() && activeFollows(cid));
+    }
+    // Les publications d'un compte privé se voient sur son profil dès qu'on a un
+    // compte joueur ; stories et listes d'abonnés demandent canView.
+    function canSeePosts(cid) {
+      return isPlayer() || canView(cid);
+    }
+    // Aimer et commenter : c'est le perso qui agit qui doit être abonné et
+    // accepté, même s'il appartient à l'admin ou au même joueur.
+    function canInteract(cid, actor) {
+      return owns(actor)
+        && (get(characterDoc(cid)).data.private == false
+          || actor == cid
+          || (exists(followerDoc(cid, actor)) && get(followerDoc(cid, actor)).data.status == 'accepted'));
+    }
+    function visibilityOf(cid) {
+      return getAfter(characterDoc(cid)).data.private ? 'private' : 'public';
+    }
+
+    // ---------- Outils ----------
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    // Ajoute ou retire un seul « j'aime », celui de lastLikeBy.
+    function isLikeToggle(cid) {
+      let before = resource.data.likes.toSet();
+      let after = request.resource.data.likes.toSet();
+      let who = request.resource.data.lastLikeBy;
+      return changed().hasOnly(['likes', 'lastLikeBy'])
+        && request.resource.data.likes.size() == after.size()
+        && before.difference(after).union(after.difference(before)).hasOnly([who])
+        && canInteract(cid, who);
+    }
+
+    // ---------- Comptes joueurs ----------
+    match /players/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isPlayer() && request.auth.uid == uid
+            && changed().hasOnly(['active'])
+            && (request.resource.data.active == null || ownsStrict(request.resource.data.active)));
+    }
+
+    match /owners/{cid} {
+      allow read: if isAdmin() || (request.auth != null && resource.data.uid == request.auth.uid);
+      allow create: if isPlayer()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && (isAdmin()
+            || (request.resource.data.uid == request.auth.uid
+                && !exists(characterDoc(cid)) && existsAfter(characterDoc(cid))));
+      allow update: if isAdmin();
+      allow delete: if owns(cid) && !existsAfter(characterDoc(cid));
+    }
+
+    match /usernames/{name} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['cid'])
+        && getAfter(characterDoc(request.resource.data.cid)).data.username == name
+        && ownsAfter(request.resource.data.cid);
+      allow delete: if owns(resource.data.cid)
+        && (!existsAfter(characterDoc(resource.data.cid))
+            || getAfter(characterDoc(resource.data.cid)).data.username != name);
+    }
+
+    // ---------- Personnages ----------
+    match /characters/{cid} {
+      function validProfile() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['username', 'displayName', 'bio', 'avatar', 'private', 'verified', 'createdAt'])
+          && d.username is string && d.username.matches('^[a-z0-9._]{1,30}$')
+          && getAfter(/databases/$(db)/documents/usernames/$(d.username)).data.cid == cid
+          && d.displayName is string && d.displayName.size() <= 60
+          && d.bio is string && d.bio.size() <= 300
+          && d.avatar is string && d.avatar.size() <= 40000
+          && (d.avatar == '' || d.avatar.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+          && d.private is bool
+          && d.verified is bool;
+      }
+
+      allow read: if true;
+      allow create: if ownsAfter(cid) && validProfile()
+        && (request.resource.data.verified == false || isAdmin());
+      allow update: if owns(cid) && validProfile()
+        && (!changed().hasAny(['verified']) || isAdmin());
+      allow delete: if owns(cid);
+
+      // ---------- Abonnements ----------
+      match /followers/{fid} {
+        allow read: if owns(cid) || owns(fid)
+          || (resource.data.status == 'accepted' && canView(cid));
+        allow create: if owns(fid) && fid != cid
+          && request.resource.data.keys().hasOnly(['status', 'createdAt'])
+          && request.resource.data.status
+             == (get(characterDoc(cid)).data.private ? 'pending' : 'accepted');
+        allow update: if owns(cid) && changed().hasOnly(['status'])
+          && request.resource.data.status == 'accepted';
+        allow delete: if owns(cid) || owns(fid);
+      }
+
+      // Miroir de followers, vu depuis l'abonné (ici cid = abonné, tid = suivi)
+      match /following/{tid} {
+        allow read: if owns(cid)
+          || (resource.data.status == 'accepted' && canView(cid));
+        allow create, update: if (owns(cid) || owns(tid))
+          && request.resource.data.keys().hasOnly(['status', 'createdAt'])
+          && request.resource.data.status == getAfter(followerDoc(tid, cid)).data.status;
+        allow delete: if (owns(cid) || owns(tid)) && !existsAfter(followerDoc(tid, cid));
+      }
+
+      // ---------- Publications ----------
+      match /posts/{pid} {
+        function commentDoc(id) {
+          return /databases/$(db)/documents/characters/$(cid)/posts/$(pid)/comments/$(id);
+        }
+        function isCommentCount() {
+          let id = request.resource.data.lastCommentId;
+          let delta = request.resource.data.commentCount - resource.data.commentCount;
+          return isPlayer()
+            && changed().hasOnly(['commentCount', 'lastCommentId'])
+            && ((delta == 1 && !exists(commentDoc(id)) && existsAfter(commentDoc(id)))
+                || (delta == -1 && exists(commentDoc(id)) && !existsAfter(commentDoc(id))));
+        }
+
+        allow read: if canSeePosts(cid);
+        allow create: if owns(cid)
+          && request.resource.data.keys().hasOnly(['authorId', 'caption', 'photos', 'thumb', 'ratio',
+               'visibility', 'likes', 'commentCount', 'createdAt'])
+          && request.resource.data.authorId == cid
+          && request.resource.data.caption is string && request.resource.data.caption.size() <= 2200
+          && request.resource.data.photos is list
+          && request.resource.data.photos.size() >= 1 && request.resource.data.photos.size() <= 10
+          // Identifiants Cloudinary, jamais une adresse complète.
+          && request.resource.data.photos.join(',').matches('^[A-Za-z0-9_-]{8,64}(,[A-Za-z0-9_-]{8,64})*$')
+          && request.resource.data.thumb is string && request.resource.data.thumb.size() <= 60000
+          && request.resource.data.thumb.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$')
+          && request.resource.data.ratio is number
+          && request.resource.data.visibility == visibilityOf(cid)
+          && request.resource.data.likes == []
+          && request.resource.data.commentCount == 0
+          && request.resource.data.createdAt == request.time;
+        allow update: if
+          (owns(cid) && changed().hasOnly(['caption'])
+            && request.resource.data.caption is string && request.resource.data.caption.size() <= 2200)
+          || (owns(cid) && changed().hasOnly(['visibility'])
+            && request.resource.data.visibility == visibilityOf(cid))
+          || isLikeToggle(cid)
+          // Le commentaire du même lot est contrôlé par ses propres règles.
+          || isCommentCount();
+        allow delete: if owns(cid);
+
+        match /comments/{id} {
+          allow read: if canSeePosts(cid);
+          allow create: if canInteract(cid, request.resource.data.authorId)
+            && request.resource.data.keys().hasOnly(['authorId', 'text', 'parentId', 'likes', 'createdAt'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+            && request.resource.data.likes == []
+            && request.resource.data.createdAt == request.time;
+          allow update: if isLikeToggle(cid);
+          allow delete: if owns(resource.data.authorId) || owns(cid);
+        }
+      }
+
+      // ---------- Stories ----------
+      // Ce document ne contient que des dates. L'image et le texte sont dans
+      // storyMedia/{sid}, où l'expiration des 24 h est réellement appliquée.
+      match /stories/{sid} {
+        allow read: if canView(cid);
+        allow create: if owns(cid)
+          && request.resource.data.keys().hasOnly(['authorId', 'visibility', 'highlight', 'createdAt', 'expiresAt'])
+          && request.resource.data.authorId == cid
+          && request.resource.data.visibility == visibilityOf(cid)
+          && request.resource.data.highlight == ''
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt < request.time + duration.value(25, 'h');
+        allow update: if owns(cid)
+          && changed().hasOnly(['highlight', 'visibility'])
+          && request.resource.data.highlight is string && request.resource.data.highlight.size() <= 30
+          && request.resource.data.visibility == visibilityOf(cid);
+        allow delete: if owns(cid);
+      }
+
+      match /storyMedia/{sid} {
+        allow get: if owns(cid)
+          || (canView(cid) && (resource.data.open == true || resource.data.expiresAt > request.time));
+        allow list: if owns(cid);
+        allow create: if owns(cid)
+          && request.resource.data.keys().hasOnly(['photoId', 'text', 'open', 'expiresAt'])
+          && request.resource.data.photoId is string
+          && request.resource.data.photoId.matches('^[A-Za-z0-9_-]{8,64}$')
+          && request.resource.data.text is string && request.resource.data.text.size() <= 300
+          && request.resource.data.open == false
+          && request.resource.data.expiresAt is timestamp;
+        allow update: if owns(cid) && changed().hasOnly(['open'])
+          && request.resource.data.open is bool;
+        allow delete: if owns(cid);
+      }
+
+      // ---------- Notifications ----------
+      match /notifications/{id} {
+        allow read, delete: if owns(cid);
+        allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'read', 'createdAt'])
+          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'follow', 'accept']
+          && request.resource.data.from != cid
+          && owns(request.resource.data.from)
+          && request.resource.data.read == false
+          && request.resource.data.createdAt == request.time;
+        allow update: if owns(cid) && changed().hasOnly(['read']);
+      }
+    }
+
+    // ---------- Fil commun (tous les comptes publics) ----------
+    match /{path=**}/posts/{pid} {
+      allow read: if resource.data.visibility == 'public';
+    }
+    match /{path=**}/stories/{sid} {
+      allow read: if resource.data.visibility == 'public';
+    }
+  }
+}

@@ -1,0 +1,385 @@
+// Toutes les écritures et lectures Firestore passent par ici.
+import {
+  Timestamp, addDoc, arrayRemove, arrayUnion, collection, collectionGroup, deleteDoc, doc,
+  getCountFromServer, getDoc, getDocs, increment, limit, orderBy, query, serverTimestamp, setDoc,
+  startAfter, updateDoc, where, writeBatch,
+} from 'firebase/firestore'
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
+import { accountCreationAuth, db } from './firebase'
+import { makeThumb, uploadPhoto } from './images'
+
+export const DAY = 24 * 60 * 60 * 1000
+export const USERNAME = /^[a-z0-9._]{1,30}$/
+
+const characterRef = (cid) => doc(db, 'characters', cid)
+const sub = (cid, name) => collection(db, 'characters', cid, name)
+const subDoc = (cid, name, id) => doc(db, 'characters', cid, name, id)
+export const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+
+async function inBatches(items, apply, size = 400) {
+  for (let i = 0; i < items.length; i += size) {
+    const batch = writeBatch(db)
+    items.slice(i, i + size).forEach((item) => apply(batch, item))
+    await batch.commit()
+  }
+}
+
+// ---------- Connexion et comptes joueurs ----------
+
+// Firebase exige une adresse e-mail : un simple identifiant en reçoit une fictive.
+export function loginToEmail(login) {
+  const value = login.trim().toLowerCase()
+  return value.includes('@') ? value : `${value}@instagram-rp.local`
+}
+
+export async function createPlayer(login, password) {
+  const auth = accountCreationAuth()
+  const email = loginToEmail(login)
+  let credential
+  try {
+    credential = await createUserWithEmailAndPassword(auth, email, password)
+  } catch (error) {
+    // Compte déjà présent (accès retiré, ou création interrompue) : on le réactive.
+    if (error.code !== 'auth/email-already-in-use') throw error
+    credential = await signInWithEmailAndPassword(auth, email, password).catch(() => { throw error })
+  }
+  const { uid } = credential.user
+  await signOut(auth)
+  const ref = doc(db, 'players', uid)
+  if ((await getDoc(ref)).exists()) throw new Error('Ce joueur a déjà un accès.')
+  await setDoc(ref, { login: login.trim().toLowerCase(), admin: false, active: null, createdAt: serverTimestamp() })
+}
+
+export const setPlayerAdmin = (uid, admin) => updateDoc(doc(db, 'players', uid), { admin })
+export const removePlayer = (uid) => deleteDoc(doc(db, 'players', uid))
+export const setActiveCharacter = (uid, cid) => updateDoc(doc(db, 'players', uid), { active: cid })
+export const setOwner = (cid, uid) => setDoc(doc(db, 'owners', cid), { uid })
+export const setVerified = (cid, verified) => updateDoc(characterRef(cid), { verified })
+
+// ---------- Personnages ----------
+
+async function assertUsernameFree(username) {
+  if (!USERNAME.test(username)) {
+    throw new Error('Pseudo : 30 caractères max, minuscules sans accent, chiffres, points et tirets bas.')
+  }
+  if ((await getDoc(doc(db, 'usernames', username))).exists()) throw new Error(`@${username} est déjà pris.`)
+}
+
+export async function createCharacter(uid, profile) {
+  await assertUsernameFree(profile.username)
+  const ref = doc(collection(db, 'characters'))
+  const batch = writeBatch(db)
+  batch.set(doc(db, 'owners', ref.id), { uid })
+  batch.set(doc(db, 'usernames', profile.username), { cid: ref.id })
+  batch.set(ref, { ...profile, verified: false, createdAt: serverTimestamp() })
+  await batch.commit()
+  return ref.id
+}
+
+export async function updateCharacter(before, profile) {
+  const batch = writeBatch(db)
+  if (profile.username !== before.username) {
+    await assertUsernameFree(profile.username)
+    batch.delete(doc(db, 'usernames', before.username))
+    batch.set(doc(db, 'usernames', profile.username), { cid: before.id })
+  }
+  batch.update(characterRef(before.id), profile)
+  await batch.commit()
+  await syncVisibility(before.id, profile.private)
+}
+
+// Recopie public/privé sur les publications et stories, et accepte les demandes
+// en attente quand le compte devient public. Sans effet si tout est à jour.
+async function syncVisibility(cid, isPrivate) {
+  const visibility = isPrivate ? 'private' : 'public'
+  const stale = where('visibility', '==', isPrivate ? 'public' : 'private')
+  const [posts, stories] = await Promise.all([
+    getDocs(query(sub(cid, 'posts'), stale)),
+    getDocs(query(sub(cid, 'stories'), stale)),
+  ])
+  await inBatches([...posts.docs, ...stories.docs], (batch, d) => batch.update(d.ref, { visibility }))
+  if (!isPrivate) {
+    const pending = await getDocs(query(sub(cid, 'followers'), where('status', '==', 'pending')))
+    await Promise.all(pending.docs.map((d) => acceptFollower(cid, d.id)))
+  }
+}
+
+export async function deleteCharacter(character) {
+  const cid = character.id
+  for (const post of (await getDocs(sub(cid, 'posts'))).docs) await deletePost({ id: post.id, ...post.data() })
+  for (const name of ['stories', 'storyMedia', 'notifications']) {
+    await inBatches((await getDocs(sub(cid, name))).docs, (batch, d) => batch.delete(d.ref))
+  }
+  for (const d of (await getDocs(sub(cid, 'followers'))).docs) await removeFollow(d.id, cid)
+  for (const d of (await getDocs(sub(cid, 'following'))).docs) await removeFollow(cid, d.id)
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'usernames', character.username))
+  batch.delete(characterRef(cid))
+  batch.delete(doc(db, 'owners', cid))
+  await batch.commit()
+}
+
+// ---------- Abonnements ----------
+
+export async function follow(me, target) {
+  const status = target.private ? 'pending' : 'accepted'
+  const batch = writeBatch(db)
+  batch.set(subDoc(target.id, 'followers', me.id), { status, createdAt: serverTimestamp() })
+  batch.set(subDoc(me.id, 'following', target.id), { status, createdAt: serverTimestamp() })
+  await batch.commit()
+  if (status === 'accepted') notify(target.id, me.id, 'follow')
+}
+
+export async function acceptFollower(cid, followerId) {
+  const batch = writeBatch(db)
+  batch.update(subDoc(cid, 'followers', followerId), { status: 'accepted' })
+  batch.set(subDoc(followerId, 'following', cid), { status: 'accepted', createdAt: serverTimestamp() })
+  await batch.commit()
+  notify(followerId, cid, 'accept')
+}
+
+export async function removeFollow(followerId, targetId) {
+  const batch = writeBatch(db)
+  batch.delete(subDoc(targetId, 'followers', followerId))
+  batch.delete(subDoc(followerId, 'following', targetId))
+  await batch.commit()
+}
+
+const accepted = where('status', '==', 'accepted')
+
+// Les abonnés d'un compte privé ne sont comptés que pour qui a le droit de les voir.
+export async function getCounts(cid, withFollows) {
+  if (!withFollows) return { posts: (await getCountFromServer(sub(cid, 'posts'))).data().count }
+  const [posts, followers, following] = await Promise.all([
+    getCountFromServer(sub(cid, 'posts')),
+    getCountFromServer(query(sub(cid, 'followers'), accepted)),
+    getCountFromServer(query(sub(cid, 'following'), accepted)),
+  ])
+  return { posts: posts.data().count, followers: followers.data().count, following: following.data().count }
+}
+
+export async function getFollowIds(cid, side) {
+  return (await getDocs(query(sub(cid, side), accepted))).docs.map((d) => d.id)
+}
+
+// ---------- Publications ----------
+
+export async function createPost(me, files, caption, characters) {
+  const [photos, thumb] = await Promise.all([Promise.all(files.map((f) => uploadPhoto(f, me.username))), makeThumb(files[0])])
+  const postRef = await addDoc(sub(me.id, 'posts'), {
+    authorId: me.id, caption: caption.trim(), photos: photos.map((p) => p.id), thumb,
+    // Mêmes limites qu'Instagram : du portrait 3:4 au paysage 1,91:1.
+    ratio: Math.min(1.91, Math.max(0.75, photos[0].ratio)),
+    visibility: me.private ? 'private' : 'public',
+    likes: [], commentCount: 0, createdAt: serverTimestamp(),
+  })
+  notifyMentions('mention', caption, me, characters, me.id, postRef.id)
+  return postRef.id
+}
+
+export const editCaption = (post, caption) =>
+  updateDoc(subDoc(post.authorId, 'posts', post.id), { caption: caption.trim() })
+
+// Sans serveur, on ne peut pas effacer le fichier chez Cloudinary : il y reste,
+// à supprimer au besoin dans sa Media Library (dossier instagram-rp/<pseudo>).
+export async function deletePost(post) {
+  const ref = subDoc(post.authorId, 'posts', post.id)
+  const comments = await getDocs(collection(ref, 'comments'))
+  await inBatches(comments.docs, (batch, d) => batch.delete(d.ref))
+  await deleteDoc(ref)
+}
+
+export async function toggleLike(post, me, liked) {
+  await updateDoc(subDoc(post.authorId, 'posts', post.id), {
+    likes: liked ? arrayRemove(me.id) : arrayUnion(me.id), lastLikeBy: me.id,
+  })
+  if (!liked) notify(post.authorId, me.id, 'like', post)
+}
+
+// ---------- Commentaires ----------
+
+export const commentsQuery = (post) =>
+  query(collection(subDoc(post.authorId, 'posts', post.id), 'comments'), orderBy('createdAt', 'asc'))
+export const postRefOf = (cid, pid) => subDoc(cid, 'posts', pid)
+
+export async function addComment(post, me, text, replyTo, characters) {
+  const postRef = subDoc(post.authorId, 'posts', post.id)
+  const ref = doc(collection(postRef, 'comments'))
+  const batch = writeBatch(db)
+  batch.set(ref, {
+    authorId: me.id, text: text.trim(), parentId: replyTo ? replyTo.parentId || replyTo.id : null,
+    likes: [], createdAt: serverTimestamp(),
+  })
+  batch.update(postRef, { commentCount: increment(1), lastCommentId: ref.id })
+  await batch.commit()
+  const told = [replyTo?.authorId, post.authorId].filter(Boolean)
+  if (replyTo) notify(replyTo.authorId, me.id, 'reply', post)
+  if (replyTo?.authorId !== post.authorId) notify(post.authorId, me.id, 'comment', post)
+  notifyMentions('commentMention', text, me, characters, post.authorId, post.id, told)
+}
+
+export async function deleteComment(post, comment) {
+  const postRef = subDoc(post.authorId, 'posts', post.id)
+  const batch = writeBatch(db)
+  batch.delete(doc(postRef, 'comments', comment.id))
+  batch.update(postRef, { commentCount: increment(-1), lastCommentId: comment.id })
+  await batch.commit()
+}
+
+export const toggleCommentLike = (post, comment, me, liked) =>
+  updateDoc(doc(subDoc(post.authorId, 'posts', post.id), 'comments', comment.id), {
+    likes: liked ? arrayRemove(me.id) : arrayUnion(me.id), lastLikeBy: me.id,
+  })
+
+// ---------- Stories ----------
+
+export async function createStory(me, file, text) {
+  const { id: photoId } = await uploadPhoto(file, me.username)
+  const ref = doc(sub(me.id, 'stories'))
+  const expiresAt = Timestamp.fromMillis(Date.now() + DAY)
+  const batch = writeBatch(db)
+  batch.set(subDoc(me.id, 'storyMedia', ref.id), { photoId, text: text.trim(), open: false, expiresAt })
+  batch.set(ref, {
+    authorId: me.id, visibility: me.private ? 'private' : 'public',
+    highlight: '', createdAt: serverTimestamp(), expiresAt,
+  })
+  await batch.commit()
+}
+
+export async function setHighlight(story, title) {
+  const batch = writeBatch(db)
+  batch.update(subDoc(story.authorId, 'stories', story.id), { highlight: title.trim() })
+  batch.update(subDoc(story.authorId, 'storyMedia', story.id), { open: Boolean(title.trim()) })
+  await batch.commit()
+}
+
+export async function deleteStory(story) {
+  const batch = writeBatch(db)
+  batch.delete(subDoc(story.authorId, 'storyMedia', story.id))
+  batch.delete(subDoc(story.authorId, 'stories', story.id))
+  await batch.commit()
+}
+
+const byDate = (a, b) => (a.createdAt?.toMillis() ?? Infinity) - (b.createdAt?.toMillis() ?? Infinity)
+
+// Stories en cours : comptes publics, plus comptes privés visibles par le perso.
+export async function getLiveStories(privateIds) {
+  const alive = where('expiresAt', '>', Timestamp.now())
+  const results = await Promise.allSettled([
+    getDocs(query(collectionGroup(db, 'stories'), where('visibility', '==', 'public'), alive)),
+    ...privateIds.map((cid) => getDocs(query(sub(cid, 'stories'), alive))),
+  ])
+  if (results[0].status === 'rejected') console.error(results[0].reason)
+  const groups = new Map()
+  results.filter((r) => r.status === 'fulfilled').flatMap((r) => rows(r.value)).sort(byDate).forEach((story) => {
+    if (!groups.has(story.authorId)) groups.set(story.authorId, new Map())
+    groups.get(story.authorId).set(story.id, story)
+  })
+  return new Map([...groups].map(([cid, stories]) => [cid, [...stories.values()]]))
+}
+
+export async function getHighlights(cid) {
+  const stories = rows(await getDocs(query(sub(cid, 'stories'), where('highlight', '>', '')))).sort(byDate)
+  return Map.groupBy ? Map.groupBy(stories, (s) => s.highlight) : stories.reduce(
+    (map, s) => map.set(s.highlight, [...(map.get(s.highlight) || []), s]), new Map())
+}
+
+export const getArchive = async (cid) => rows(await getDocs(query(sub(cid, 'stories'), orderBy('createdAt', 'desc'))))
+
+// ---------- Fils ----------
+
+const allPosts = () => collectionGroup(db, 'posts')
+const isPublic = where('visibility', '==', 'public')
+const newest = orderBy('createdAt', 'desc')
+
+export const publicSource = () => query(allPosts(), isPublic, newest)
+export const profileSource = (cid) => query(sub(cid, 'posts'), newest)
+export function followedSources(publicIds) {
+  const sources = []
+  for (let i = 0; i < publicIds.length; i += 30) {
+    sources.push(query(allPosts(), isPublic, where('authorId', 'in', publicIds.slice(i, i + 30)), newest))
+  }
+  return sources
+}
+
+// Fusionne plusieurs sources triées par date et les sert page par page.
+export function createFeed(sources, pageSize = 8) {
+  const streams = sources.map((source) => ({ source, buffer: [], last: null, done: false }))
+  const step = streams.length > 1 ? 5 : pageSize
+
+  async function fill(stream) {
+    if (stream.buffer.length || stream.done) return
+    const parts = [stream.source, ...(stream.last ? [startAfter(stream.last)] : []), limit(step)]
+    let snap
+    try {
+      snap = await getDocs(query(...parts))
+    } catch (error) {
+      // Compte devenu privé entre-temps : on l'ignore sans bloquer tout le fil.
+      if (streams.length === 1 || error.code !== 'permission-denied') throw error
+      stream.done = true
+      return
+    }
+    stream.last = snap.docs.at(-1) ?? stream.last
+    stream.done = snap.size < step
+    stream.buffer = rows(snap)
+  }
+
+  let running = null
+  async function read() {
+    const page = []
+    while (page.length < pageSize) {
+      await Promise.all(streams.map(fill))
+      const ready = streams.filter((s) => s.buffer.length)
+      if (!ready.length) return { page, done: true }
+      const date = (s) => s.buffer[0].createdAt?.toMillis() ?? Infinity
+      page.push(ready.reduce((best, s) => (date(s) > date(best) ? s : best)).buffer.shift())
+    }
+    return { page, done: false }
+  }
+
+  // Un appel pendant un chargement ne renvoie rien de plus (null).
+  return async function next() {
+    if (running) return null
+    running = read()
+    try {
+      return await running
+    } finally {
+      running = null
+    }
+  }
+}
+
+// ---------- Notifications ----------
+
+// Un identifiant fixe pour « j'aime » et abonnements évite les doublons.
+function notify(to, from, type, post = null) {
+  if (!to || to === from) return
+  const data = {
+    type, from, postAuthor: post?.authorId ?? null, postId: post?.id ?? null,
+    read: false, createdAt: serverTimestamp(),
+  }
+  const once = { like: `like_${from}_${post?.id}`, follow: `follow_${from}`, accept: `accept_${from}` }[type]
+  const write = once ? setDoc(subDoc(to, 'notifications', once), data) : addDoc(sub(to, 'notifications'), data)
+  write.catch(() => {}) // déjà envoyée, ou destinataire supprimé : sans gravité
+}
+
+export const MENTION = /@([a-z0-9._]*[a-z0-9_])/gi
+
+// `skip` : personnes déjà prévenues autrement (auteur de la publication, réponse).
+function notifyMentions(type, text, me, characters, authorId, postId, skip = []) {
+  const names = new Set([...text.matchAll(MENTION)].map((m) => m[1].toLowerCase()))
+  characters.filter((c) => names.has(c.username) && !skip.includes(c.id)).slice(0, 10)
+    .forEach((c) => notify(c.id, me.id, type, { authorId, id: postId }))
+}
+
+export const notificationsQuery = (cid) => query(sub(cid, 'notifications'), newest, limit(50))
+export const requestsQuery = (cid) => query(sub(cid, 'followers'), where('status', '==', 'pending'))
+export const followingQuery = (cid) => sub(cid, 'following')
+
+export const markRead = (cid, list) =>
+  inBatches(list.filter((n) => !n.read), (batch, n) => batch.update(subDoc(cid, 'notifications', n.id), { read: true }))
+
+export async function countUnread(cid) {
+  const snap = await getCountFromServer(query(sub(cid, 'notifications'), where('read', '==', false)))
+  return snap.data().count
+}

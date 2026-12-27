@@ -1,0 +1,49 @@
+import { useState } from 'react'
+import { followedSources, profileSource, publicSource } from '../data'
+import { useFeed, usePostChanges } from '../feed'
+import { useSession } from '../session-context'
+import { PostCard } from './Post'
+import { StoryTray } from './Stories'
+import { Empty, LoadMore } from './ui'
+
+export function Home({ openStories }) {
+  const { me } = useSession()
+  const [tab, setTab] = useState('all')
+  return (
+    <div className="home">
+      <StoryTray openStories={openStories} />
+      {me && (
+        <div className="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')}>Pour toi</button>
+          <button type="button" role="tab" aria-selected={tab === 'followed'} onClick={() => setTab('followed')}>Abonnements</button>
+        </div>
+      )}
+      <Feed key={tab} followedOnly={tab === 'followed'} />
+    </div>
+  )
+}
+
+function Feed({ followedOnly }) {
+  const { me, following, byId } = useSession()
+  const { posts, done, error, load, patch } = useFeed(() => {
+    const visible = [...(following || [])].filter(([, status]) => status === 'accepted').map(([id]) => byId.get(id)).filter(Boolean)
+    if (me) visible.push(me)
+    const hidden = visible.filter((c) => c.private).map((c) => profileSource(c.id))
+    return followedOnly
+      ? [...followedSources(visible.filter((c) => !c.private).map((c) => c.id)), ...hidden]
+      : [publicSource(), ...hidden]
+  })
+  usePostChanges(patch)
+  return (
+    <>
+      {posts.map((post) => <PostCard key={post.id} post={post} />)}
+      {!done && <LoadMore key={posts.length} load={load} />}
+      {error && <Empty title="Le fil n'a pas pu se charger">{error.message}</Empty>}
+      {done && !error && posts.length === 0 && (
+        <Empty title="Rien à voir pour l'instant">
+          {followedOnly ? 'Abonne-toi à des comptes depuis Explorer.' : 'Les publications des comptes publics apparaîtront ici.'}
+        </Empty>
+      )}
+    </>
+  )
+}

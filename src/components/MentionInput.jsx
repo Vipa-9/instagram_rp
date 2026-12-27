@@ -1,0 +1,62 @@
+import { useImperativeHandle, useRef, useState } from 'react'
+import { useSession } from '../session-context'
+import { Avatar } from './ui'
+
+// Champ de texte avec suggestions de personnages après un @.
+export function MentionInput({ ref, value, onChange, multiline = false, label, ...props }) {
+  const { characters } = useSession()
+  const input = useRef(null)
+  const [mention, setMention] = useState(null) // { start, search }
+  const [selected, setSelected] = useState(0)
+  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }))
+
+  const matches = mention
+    ? characters.filter((c) => c.username.includes(mention.search) || c.displayName.toLowerCase().includes(mention.search)).slice(0, 5)
+    : []
+
+  const change = (e) => {
+    onChange(e.target.value)
+    const found = /(^|\s)@([\p{L}\d._]*)$/u.exec(e.target.value.slice(0, e.target.selectionStart))
+    setMention(found && { start: e.target.selectionStart - found[2].length, search: found[2].toLowerCase() })
+    setSelected(0)
+  }
+  const pick = (character) => {
+    const end = mention.start + mention.search.length
+    onChange(`${value.slice(0, mention.start)}${character.username} ${value.slice(end)}`)
+    setMention(null)
+    input.current.focus()
+  }
+  const keyDown = (e) => {
+    if (!matches.length) return
+    if (e.key === 'ArrowDown') setSelected((selected + 1) % matches.length)
+    else if (e.key === 'ArrowUp') setSelected((selected + matches.length - 1) % matches.length)
+    else if (e.key === 'Enter' || e.key === 'Tab') pick(matches[selected])
+    else if (e.key === 'Escape') setMention(null)
+    else return
+    e.preventDefault()
+  }
+
+  const Field = multiline ? 'textarea' : 'input'
+  return (
+    <div className="mention">
+      <Field
+        ref={input} value={value} onChange={change} onKeyDown={keyDown} aria-label={label} autoComplete="off"
+        onBlur={() => setMention(null)} {...props}
+      />
+      {matches.length > 0 && (
+        <ul className="suggestions">
+          {matches.map((c, i) => (
+            <li key={c.id}>
+              <button
+                type="button" tabIndex={-1} className={i === selected ? 'on' : ''}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => pick(c)}
+              >
+                <Avatar character={c} size={28} /><strong>{c.username}</strong><span className="muted">{c.displayName}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
