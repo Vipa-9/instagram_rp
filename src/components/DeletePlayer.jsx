@@ -16,7 +16,7 @@ export function DeletePlayer({ player, characters, others, close }) {
   const remove = async (e) => {
     e.preventDefault()
     setBusy(true)
-    if (await attempt(() => deletePlayer(player.id, characters, fate, heir), `Joueur ${player.login} supprimé.`)) close()
+    if (await attempt(() => deletePlayer(player, characters, fate, heir), `Joueur ${player.login} supprimé.`)) close()
     else setBusy(false)
   }
   const choice = (value, label) => (

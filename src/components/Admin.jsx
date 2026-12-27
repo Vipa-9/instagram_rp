@@ -6,6 +6,7 @@ import { plural } from '../format'
 import { useSession } from '../session-context'
 import { DeleteCharacter } from './DeleteCharacter'
 import { DeletePlayer } from './DeletePlayer'
+import { ResetPassword } from './ResetPassword'
 import { CharacterRow, Empty } from './ui'
 
 export function AdminPage() {
@@ -19,6 +20,7 @@ function Admin() {
   const [owners, setOwners] = useState(new Map())
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState(null)
+  const [resetting, setResetting] = useState(null)
   useEffect(() => {
     const stops = [
       onSnapshot(collection(db, 'players'), (snap) => setPlayers(rows(snap).sort((a, b) => a.login.localeCompare(b.login)))),
@@ -55,12 +57,14 @@ function Admin() {
           {p.id !== user.uid && (
             <>
               <button type="button" className="secondary" onClick={() => attempt(() => setPlayerAdmin(p.id, !p.admin))}>{p.admin ? 'Retirer admin' : 'Rendre admin'}</button>
+              <button type="button" className="secondary" onClick={() => setResetting(p)}>Mot de passe</button>
               <button type="button" className="secondary danger" onClick={() => setRemoving(p)}>Supprimer</button>
             </>
           )}
         </div>
       ))}
 
+      {resetting && <ResetPassword player={resetting} close={() => setResetting(null)} />}
       {removing && (
         <DeletePlayer
           player={removing} characters={characters.filter((c) => owners.get(c.id) === removing.id)}

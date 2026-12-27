@@ -100,6 +100,15 @@ service cloud.firestore {
             && (request.resource.data.active == null || ownsStrict(request.resource.data.active)));
     }
 
+    // Identifiant -> adresse interne de la connexion Firebase. Lu avant de se
+    // connecter, donc public, mais un par un ; seul un admin l'écrit.
+    match /logins/{login} {
+      allow get: if true;
+      allow list, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['email']) && request.resource.data.email is string;
+    }
+
     match /owners/{cid} {
       allow read: if isAdmin() || (request.auth != null && resource.data.uid == request.auth.uid);
       allow create: if isPlayer()

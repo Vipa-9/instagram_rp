@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { FiAtSign, FiSmile, FiTrash2, FiType } from 'react-icons/fi'
 import {
   ALIGNS, BOXES, COLORS, FONTS, MAX_TEXT, SIZE, WHOLE, canAddLayer, fillSize, newLayer, photoSize, transform,
@@ -56,10 +57,13 @@ export function StoryEditor({ photo, design, onChange }) {
   const add = (text, extra) => {
     if (!canAddLayer(layers)) return
     const created = newLayer({ text, y: 0.3 + (layers.length % 5) * 0.1, ...extra })
-    change({ layers: [...layers, created] })
-    setSelected(created.id)
-    setEmojis(false)
-    if (!extra) setTimeout(() => input.current?.focus())
+    // Affiché tout de suite : un téléphone n'ouvre le clavier que pendant l'appui.
+    flushSync(() => {
+      change({ layers: [...layers, created] })
+      setSelected(created.id)
+      setEmojis(false)
+    })
+    if (!extra) input.current.focus()
   }
   const remove = () => {
     change({ layers: layers.filter((l) => l.id !== selected) })

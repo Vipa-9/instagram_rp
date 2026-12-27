@@ -78,7 +78,7 @@ export function Create({ close }) {
   }
 
   return (
-    <Modal title="Créer" close={() => !busy && close()} className={story && photo ? 'wide-modal' : ''}>
+    <Modal title="Créer" close={() => !busy && close()} className={`create ${story && photo ? 'wide-modal' : ''}`}>
       <form className="form" onSubmit={send} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files) }}>
         <p className="as"><Avatar character={me} size={28} /> <strong>{me.username}</strong>{me.private && <span className="muted">compte privé</span>}</p>
         <div className="tabs" role="tablist">

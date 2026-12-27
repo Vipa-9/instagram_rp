@@ -114,7 +114,6 @@ function explain(error) {
     'permission-denied': 'Action refusée : tu n\'as pas les droits.',
     'resource-exhausted': 'Quota gratuit du jour atteint. Réessaie demain.',
     unavailable: 'Connexion impossible. Vérifie ton réseau.',
-    'auth/email-already-in-use': 'Cet identifiant existe déjà avec un autre mot de passe.',
     'auth/weak-password': 'Mot de passe trop court : 6 caractères minimum.',
     'auth/invalid-email': 'Identifiant invalide : lettres, chiffres, points et tirets, sans espace.',
     'auth/invalid-credential': 'Mot de passe incorrect.',

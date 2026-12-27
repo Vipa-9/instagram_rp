@@ -8,18 +8,28 @@ export function MentionInput({ ref, value, onChange, multiline = false, label, .
   const input = useRef(null)
   const [mention, setMention] = useState(null) // { start, search }
   const [selected, setSelected] = useState(0)
-  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }))
 
   const matches = mention
     ? characters.filter((c) => c.username.includes(mention.search) || c.displayName.toLowerCase().includes(mention.search)).slice(0, 5)
     : []
 
-  const change = (e) => {
-    onChange(e.target.value)
-    const found = /(^|\s)@([\p{L}\d._]*)$/u.exec(e.target.value.slice(0, e.target.selectionStart))
-    setMention(found && { start: e.target.selectionStart - found[2].length, search: found[2].toLowerCase() })
+  const detect = ({ value: typed, selectionStart }) => {
+    const found = /(^|\s)@([\p{L}\d._]*)$/u.exec(typed.slice(0, selectionStart))
+    setMention(found && { start: selectionStart - found[2].length, search: found[2].toLowerCase() })
     setSelected(0)
   }
+  const change = (e) => {
+    onChange(e.target.value)
+    detect(e.target)
+  }
+  // Curseur à la fin, et suggestions ouvertes si le texte finit par « @ ».
+  const focusEnd = () => {
+    const field = input.current
+    field.focus()
+    field.setSelectionRange(field.value.length, field.value.length)
+    detect(field)
+  }
+  useImperativeHandle(ref, () => ({ focus: focusEnd }))
   const pick = (character) => {
     const end = mention.start + mention.search.length
     onChange(`${value.slice(0, mention.start)}${character.username} ${value.slice(end)}`)

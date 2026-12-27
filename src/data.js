@@ -1,7 +1,7 @@
 // Toutes les écritures et lectures Firestore passent par ici.
 import {
   Timestamp, addDoc, arrayRemove, arrayUnion, collection, collectionGroup, deleteDoc, doc,
-  getCountFromServer, getDoc, getDocs, increment, limit, orderBy, query, serverTimestamp, setDoc,
+  getCountFromServer, getDoc, getDocFromServer, getDocs, getDocsFromServer, increment, limit, orderBy, query, serverTimestamp, setDoc,
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
@@ -27,28 +27,64 @@ async function inBatches(items, apply, size = 400) {
 
 // ---------- Connexion et comptes joueurs ----------
 
-// Firebase exige une adresse e-mail : un simple identifiant en reçoit une fictive.
-export function loginToEmail(login) {
-  const value = login.trim().toLowerCase()
-  return value.includes('@') ? value : `${value}@instagram-rp.local`
+// Firebase exige une adresse e-mail : un joueur en reçoit une fictive. Sans
+// serveur, on ne peut ni changer le mot de passe d'un autre ni supprimer sa
+// connexion : on lui en crée une nouvelle, à une adresse imprévisible, et
+// logins/{identifiant} indique laquelle est la bonne.
+const loginId = (login) => login.trim().toLowerCase()
+const loginRef = (login) => doc(db, 'logins', encodeURIComponent(loginId(login)))
+
+export async function signIn(auth, login, password) {
+  const id = loginId(login)
+  const known = await getDocFromServer(loginRef(login)).catch((error) => {
+    if (error.code === 'permission-denied') return null // règles pas encore à jour
+    throw error
+  })
+  // Sans fiche : compte créé à la main dans la console, ou avant les fiches.
+  const email = known?.data()?.email ?? (id.includes('@') ? id : `${id}@instagram-rp.local`)
+  return signInWithEmailAndPassword(auth, email, password)
+}
+
+const randomText = (size) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(size)), (n) => 'abcdefghjkmnpqrstuvwxyz23456789'[n % 31]).join('')
+export const newPassword = () => `${randomText(5)}-${randomText(5)}`
+
+// Crée la connexion Firebase ; elle n'a aucun droit sans document players.
+async function createLogin(login, password) {
+  const auth = accountCreationAuth()
+  const email = `${loginId(login).split('@')[0].slice(0, 30)}+${randomText(16)}@instagram-rp.local`
+  const { user } = await createUserWithEmailAndPassword(auth, email, password)
+  await signOut(auth)
+  return { uid: user.uid, email }
 }
 
 export async function createPlayer(login, password) {
-  const auth = accountCreationAuth()
-  const email = loginToEmail(login)
-  let credential
-  try {
-    credential = await createUserWithEmailAndPassword(auth, email, password)
-  } catch (error) {
-    // Compte déjà présent (accès retiré, ou création interrompue) : on le réactive.
-    if (error.code !== 'auth/email-already-in-use') throw error
-    credential = await signInWithEmailAndPassword(auth, email, password).catch(() => { throw error })
-  }
-  const { uid } = credential.user
-  await signOut(auth)
-  const ref = doc(db, 'players', uid)
-  if ((await getDoc(ref)).exists()) throw new Error('Ce joueur a déjà un accès.')
-  await setDoc(ref, { login: login.trim().toLowerCase(), admin: false, active: null, createdAt: serverTimestamp() })
+  const id = loginId(login)
+  const same = await getDocsFromServer(query(collection(db, 'players'), where('login', '==', id)))
+  if (!same.empty) throw new Error('Cet identifiant est déjà pris.')
+  const { uid, email } = await createLogin(id, password)
+  const batch = writeBatch(db)
+  batch.set(doc(db, 'players', uid), { login: id, admin: false, active: null, createdAt: serverTimestamp() })
+  batch.set(loginRef(id), { email })
+  await batch.commit()
+}
+
+// Tout passe sur la nouvelle connexion en un seul lot : interrompue avant, la
+// réinitialisation ne change rien ; après, l'ancienne connexion n'a plus de droits.
+export async function resetPassword(player, password) {
+  const oldRef = doc(db, 'players', player.id)
+  const { uid, email } = await createLogin(player.login, password)
+  const [old, owned] = await Promise.all([
+    getDocFromServer(oldRef),
+    getDocsFromServer(query(collection(db, 'owners'), where('uid', '==', player.id))),
+  ])
+  if (!old.exists()) throw new Error('Ce joueur n\'existe plus, ou vient d\'être réinitialisé.')
+  const batch = writeBatch(db)
+  batch.set(doc(db, 'players', uid), old.data())
+  batch.delete(oldRef)
+  owned.docs.forEach((d) => batch.update(d.ref, { uid }))
+  batch.set(loginRef(player.login), { email })
+  await batch.commit()
 }
 
 export const setPlayerAdmin = (uid, admin) => updateDoc(doc(db, 'players', uid), { admin })
@@ -122,12 +158,15 @@ export async function deleteCharacter(character) {
 // Supprime un joueur et règle le sort de ses personnages. Son accès part en dernier :
 // si une étape échoue, on peut relancer. La connexion Firebase (Authentication), sans
 // aucun droit une fois players/{uid} effacé, ne se supprime que depuis la console.
-export async function deletePlayer(uid, characters, fate, heir) {
+export async function deletePlayer(player, characters, fate, heir) {
   for (const character of characters) {
     if (fate === 'delete') await deleteCharacter(character)
     if (fate === 'give') await setOwner(character.id, heir)
   }
-  await deleteDoc(doc(db, 'players', uid))
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'players', player.id))
+  batch.delete(loginRef(player.login))
+  await batch.commit()
 }
 
 // ---------- Abonnements ----------

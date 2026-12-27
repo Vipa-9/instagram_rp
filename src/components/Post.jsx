@@ -31,7 +31,10 @@ export function Carousel({ post, onDoubleClick }) {
   const count = post.photos.length
   const move = (step) => track.current.scrollBy({ left: step * track.current.clientWidth, behavior: 'smooth' })
   return (
-    <div className="carousel" style={{ '--ratio': post.ratio }} onDoubleClick={onDoubleClick}>
+    <div
+      className="carousel" style={{ '--ratio': post.ratio }}
+      onDoubleClick={(e) => !e.target.closest('button') && onDoubleClick()} // deux appuis rapides sur une flèche n'aiment pas
+    >
       <div
         className="track" ref={track}
         onScroll={(e) => setIndex(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}

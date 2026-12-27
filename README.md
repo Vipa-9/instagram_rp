@@ -47,9 +47,10 @@ npm run dev
 
 - **Ajouter un joueur** : page Admin. Il se connecte avec l'identifiant et le mot de passe provisoire, puis le change dans Compte.
 - **Supprimer un joueur** : page Admin. Ses personnages peuvent rester en ligne sans joueur, être donnés à un autre joueur ou être supprimés.
-  Sa connexion reste dans Firebase, sans aucun droit : pour libérer l'identifiant, la supprimer dans la console, Authentication > Users.
-- **Mot de passe oublié** : supprimer le joueur dans la page Admin en laissant ses personnages en ligne, supprimer sa connexion dans
-  Authentication > Users, recréer le joueur, puis lui redonner ses personnages (liste Personnages).
+  Sa connexion reste dans Firebase, sans aucun droit ; l'identifiant peut resservir.
+- **Mot de passe oublié** : page Admin, bouton « Mot de passe » du joueur. Le site crée une nouvelle connexion, y transfère la fiche et les
+  personnages, et `logins/{identifiant}` pointe dessus ; l'ancienne reste dans Authentication, sans droits. Un admin ne peut pas
+  réinitialiser le sien : il faut un second admin.
 - **Effacer vraiment une photo** : supprimer une publication ou une story la retire du site, mais le fichier reste chez Cloudinary et son adresse
   directe marche encore. L'effacer dans la Media Library, dossier `instagram-rp/<pseudo>`.
 - **Envois abusifs** : le nom du preset est visible dans le code du site, donc quelqu'un pourrait envoyer des images sur ton compte Cloudinary

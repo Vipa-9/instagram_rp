@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, updatePassword } from 'firebase/auth'
+import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth'
 import { auth } from '../firebase'
-import { loginToEmail } from '../data'
+import { signIn } from '../data'
 import { go } from '../router'
 import { useSession } from '../session-context'
 
@@ -17,11 +17,11 @@ export function LoginPage() {
     setBusy(true)
     setError('')
     try {
-      await signInWithEmailAndPassword(auth, loginToEmail(field(form, 'login')), field(form, 'password'))
+      await signIn(auth, field(form, 'login'), field(form, 'password'))
       go('')
     } catch (err) {
       setError(err.code === 'auth/too-many-requests' ? 'Trop d\'essais. Réessaie dans quelques minutes.'
-        : err.code === 'auth/network-request-failed' ? 'Connexion impossible. Vérifie ton réseau.'
+        : ['auth/network-request-failed', 'unavailable'].includes(err.code) ? 'Connexion impossible. Vérifie ton réseau.'
           : 'Identifiant ou mot de passe incorrect.')
     }
     setBusy(false)
@@ -62,7 +62,7 @@ export function AccountPage() {
   return (
     <div className="narrow">
       <h1 className="page-title">Mon compte joueur</h1>
-      <p>{player ? <>Connecté(e) en tant que <strong>{player.login}</strong>.</> : 'Ce compte n\'a pas accès au site. Contacte l\'admin.'}</p>
+      <p>{player ? <>Connecté(e) en tant que <strong>{player.login}</strong>.</> : 'Ce compte n\'a plus accès au site. Si l\'admin vient de réinitialiser ton mot de passe, déconnecte-toi puis reconnecte-toi avec le nouveau.'}</p>
       <form className="form" onSubmit={change}>
         <h2 className="section">Changer de mot de passe</h2>
         <input name="current" type="password" required placeholder="Mot de passe actuel" aria-label="Mot de passe actuel" autoComplete="current-password" />
