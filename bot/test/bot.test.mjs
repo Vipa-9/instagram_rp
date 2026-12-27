@@ -51,6 +51,7 @@ const { db } = await import('../lib/firebase.js')
 const discord = await import('../api/discord.js')
 const site = await import('../api/site.js')
 const avatar = await import('../api/avatar.js')
+const { expireStories } = await import('../lib/channel.js')
 const { verifyToken } = await import('../lib/token.js')
 
 const wait = async (what, check) => {
@@ -227,6 +228,45 @@ test('commentaire : ancienne publication acceptée, compte privé jamais', async
   await new Promise((done) => setTimeout(done, 400))
   assert.equal(messages.size, 1)
   assert.match(shown(), /public/)
+})
+
+test('story : envoyée avec ses textes, puis retirée', async () => {
+  const add = async (owner, { visibility = 'public', texte = 'Coucou' } = {}) => {
+    const ref = db.collection(`characters/${owner}/stories`).doc()
+    const expiresAt = new Date(Date.now() + 86_400_000)
+    const design = JSON.stringify([{ text: 'en bas', y: 0.9 }, { text: texte, y: 0.1 }])
+    await db.doc(`characters/${owner}/storyMedia/${ref.id}`).set({ photoId: 'photo00000009', text: '', design, open: false, expiresAt })
+    await ref.set({ authorId: owner, visibility, highlight: '', createdAt: new Date(), expiresAt })
+    await fromSite('ana', { action: 'story', cid: owner, id: ref.id })
+    return ref
+  }
+  const secret = await addCharacter('secret', uidAna, { private: true })
+  await add(secret, { visibility: 'private', texte: 'Interdit' })
+  const first = await add(ana)
+  await wait('story', () => messages.size)
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(messages.size, 1)
+  assert.match(shown(), /Coucou\\nen bas/)
+  assert.match(shown(), /photo00000009/)
+
+  await first.delete()
+  await fromSite('ana', { action: 'story', cid: ana, id: first.id })
+  await wait('suppression', () => messages.size === 0)
+
+  const second = await add(ana)
+  await wait('story', () => messages.size)
+  await expireStories()
+  assert.equal(messages.size, 1)
+  await db.doc(`discordStories/${ana}_${second.id}`).update({ expiresAt: new Date(Date.now() - 1000) })
+  await expireStories()
+  assert.equal(messages.size, 0)
+  assert.equal((await db.collection('discordStories').get()).size, 0)
+
+  await add(ana)
+  await wait('story', () => messages.size)
+  await db.doc(`characters/${ana}`).update({ private: true })
+  await fromSite('ana', { action: 'perso', cid: ana })
+  await wait('compte privé', () => messages.size === 0)
 })
 
 test('compte privé : rien dans le salon, et abonnement exigé', async () => {

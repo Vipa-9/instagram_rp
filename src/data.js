@@ -5,7 +5,7 @@ import {
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
-import { tellCharacter, tellComment, tellCounts, tellNewPost, tellPost } from './discord'
+import { tellCharacter, tellComment, tellCounts, tellNewPost, tellPost, tellStory } from './discord'
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
@@ -318,6 +318,7 @@ export async function createStory(me, photo, design, characters) {
   })
   await batch.commit()
   notifyMentions('storyMention', design.layers.map((l) => l.text).join('\n'), me, characters, me.id, null)
+  tellStory(me.id, ref.id)
 }
 
 export async function setHighlight(story, title) {
@@ -332,6 +333,7 @@ export async function deleteStory(story) {
   batch.delete(subDoc(story.authorId, 'storyMedia', story.id))
   batch.delete(subDoc(story.authorId, 'stories', story.id))
   await batch.commit()
+  tellStory(story.authorId, story.id)
 }
 
 const byDate = (a, b) => (a.createdAt?.toMillis() ?? Infinity) - (b.createdAt?.toMillis() ?? Infinity)
