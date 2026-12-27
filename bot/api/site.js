@@ -2,7 +2,7 @@
 // Il ne transmet que des identifiants : le bot relit tout dans Firestore, donc
 // un appel falsifié ne peut rien publier d'autre que la réalité.
 import { waitUntil } from '@vercel/functions'
-import { quietly, syncCharacter, syncPost } from '../lib/channel.js'
+import { quietly, syncCharacter, syncComment, syncPost } from '../lib/channel.js'
 import { SITE_URL, isId } from '../lib/config.js'
 import { db } from '../lib/firebase.js'
 import { createLinkCode, unlink } from '../lib/insta.js'
@@ -32,7 +32,7 @@ export async function POST(request) {
   // Comme dans firestore.rules : une connexion Firebase sans fiche joueur n'a aucun droit.
   if (!uid || !(await db.doc(`players/${uid}`).get()).exists) return reply(401)
 
-  const { action, cid, pid } = await request.json().catch(() => ({}))
+  const { action, cid, pid, id } = await request.json().catch(() => ({}))
   if (action === 'code') return reply(200, { code: await createLinkCode(uid) })
   if (action === 'delier') {
     await unlink(uid)
@@ -44,6 +44,10 @@ export async function POST(request) {
   }
   if (['nouveau', 'post'].includes(action) && isId(cid) && isId(pid)) {
     waitUntil(quietly(syncPost(cid, pid, action === 'nouveau')))
+    return reply(202)
+  }
+  if (action === 'commentaire' && isId(cid) && isId(pid) && isId(id)) {
+    waitUntil(quietly(syncComment(cid, pid, id)))
     return reply(202)
   }
   return reply(400)

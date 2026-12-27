@@ -40,7 +40,7 @@ Le bot reste affiché hors ligne dans la liste des membres : c'est normal, il n'
 | `/lier code` | Lie le compte joueur (code sur le site, page Compte) |
 | `/perso [actif]` | Liste ses personnages ou en change, ici et sur le site |
 | `/post photo [legende] [photo2…photo10]` | Publie avec le personnage actif, photos entières |
-| Boutons ❤️ et 💬 | Aimer, commenter avec le personnage actif |
+| Boutons ❤️, 💬 et Répondre | Aimer, commenter et répondre avec le personnage actif |
 | `/mod supprimer lien` | Supprime une publication du site et du salon |
 | `/mod verifier perso` | Donne ou retire le badge vérifié |
 | `/mod quiest perso` | Montre le joueur derrière un personnage |
@@ -50,7 +50,7 @@ puis autorise ce rôle dans Paramètres du serveur > Intégrations.
 
 ## Bon à savoir
 
-- Le salon affiche les 3 derniers commentaires ; les autres sont sur le site.
+- Chaque nouveau commentaire arrive dans le salon comme un message, en réponse à la publication. Supprimé du site, il quitte le salon.
 - Les publications d'avant l'arrivée du bot n'y sont pas envoyées.
 - Si le bot est en panne, le site continue de marcher, mais le salon peut prendre du retard. Un ❤️ ou un commentaire remet la publication à jour.
 - `npm test` lance les tests sur l'émulateur Firebase (il faut Java 21 ou plus récent), sans toucher aux vraies données.
