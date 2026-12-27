@@ -2,5 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "regions": ["fra1"],
-  "functions": { "api/*.js": { "maxDuration": 300 } }
+  "functions": {
+    "api/expiration.js": {
+      "maxDuration": 300,
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    },
+    "api/{avatar,discord,site}.js": { "maxDuration": 300 }
+  },
+  "schedules": {
+    "expiration-stories": { "schedule": "*/30 * * * *", "function": "api/expiration" }
+  }
 }

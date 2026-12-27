@@ -1,10 +1,10 @@
 // Le salon Discord : un message par publication publique, tenu à jour, et un
-// message en réponse par commentaire.
-// discordPosts/{perso}_{publication} et discordComments/{publication}_{commentaire}
-// retiennent quel message correspond ; aucune règle ne les ouvre, donc seul le
+// message en réponse par commentaire, et un par story en cours.
+// discordPosts/{perso}_{publication}, discordComments/{publication}_{commentaire} et
+// discordStories/{perso}_{story} retiennent quel message correspond ; aucune règle ne les ouvre, donc seul le
 // bot y accède.
 import { createHash } from 'node:crypto'
-import { FieldValue } from 'firebase-admin/firestore'
+import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { BOT_URL, SITE_URL, postUrl } from './config.js'
 import { api } from './discord-api.js'
 import { db } from './firebase.js'
@@ -192,18 +192,68 @@ export async function syncComment(cid, pid, id) {
   }, () => readComment(cid, pid, id))
 }
 
+// ---------- Stories ----------
+
+// Les textes posés sur la photo, de haut en bas : l'image rangée sur Cloudinary ne
+// les contient pas. `text` : stories d'avant l'éditeur.
+function storyTexts({ design, text: old }) {
+  let layers = []
+  try {
+    layers = JSON.parse(design || '[]')
+  } catch { /* décor illisible : la photo suffit */ }
+  const lines = (Array.isArray(layers) ? layers : []).filter((l) => typeof l?.text === 'string' && l.text.trim())
+    .sort((a, b) => a.y - b.y).map((l) => l.text.trim())
+  return [...lines, ...(old ? [old] : [])].join('\n')
+}
+
+function storyMessage({ author, story, media }) {
+  const written = storyTexts(media)
+  return card([
+    withAvatar(author, `${named(author)}${author.verified ? ' ☑️' : ''}\na publié une story`),
+    { type: 12, items: [{ media: { url: photoUrl(media.photoId) } }] },
+    ...(written ? [text(clip(written, 2300))] : []),
+    { type: 1, components: [{ type: 2, style: 5, label: 'Voir le profil', url: profileUrl(author.username) }] },
+    text(`-# Disparaît <t:${Math.floor(story.expiresAt.toMillis() / 1000)}:R>`),
+  ], 0x833ab4)
+}
+
+async function readStory(cid, id) {
+  const [story, media, author] = await db.getAll(
+    db.doc(`characters/${cid}/stories/${id}`), db.doc(`characters/${cid}/storyMedia/${id}`), characterRef(cid),
+  )
+  if (!story.exists || !media.exists || !author.exists) return null
+  if (author.data().private || story.data().visibility !== 'public' || story.data().expiresAt.toMillis() <= Date.now()) return null
+  return { story: story.data(), media: media.data(), author: { id: cid, ...author.data() } }
+}
+
+export async function syncStory(cid, id) {
+  const ref = db.doc(`discordStories/${cid}_${id}`)
+  const [{ known, busy }, found] = await Promise.all([readKnown(ref), readStory(cid, id)])
+  if (!found) return known && removeMessage(ref, known)
+  if (known || busy || !isRecent(found.story)) return
+  await sendOnce(ref, { cid, id, expiresAt: found.story.expiresAt }, storyMessage(found), () => readStory(cid, id))
+}
+
+// Même gardée « à la une » sur le site, une story quitte le salon après 24 h.
+export async function expireStories() {
+  const old = await db.collection('discordStories').where('expiresAt', '<=', Timestamp.now()).get()
+  for (const d of old.docs) await quietly(d.data().messageId ? removeMessage(d.ref, d.data()) : d.ref.delete())
+}
+
 // Après un changement de profil. Compte privé ou supprimé : tous ses messages
 // partent. Sinon, on rafraîchit seulement les derniers.
 export async function syncCharacter(cid) {
-  const [author, posts, comments] = await Promise.all([
+  const [author, posts, comments, stories] = await Promise.all([
     characterRef(cid).get(),
     db.collection('discordPosts').where('cid', '==', cid).get(),
     db.collection('discordComments').where('cid', '==', cid).get(),
+    db.collection('discordStories').where('cid', '==', cid).get(),
   ])
   const hidden = !author.exists || author.data().private
   const recent = posts.docs.map((d) => d.data()).sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
   const list = hidden ? [...recent, ...comments.docs.map((d) => d.data())] : recent.slice(0, 10)
   for (const pid of new Set(list.map((d) => d.pid))) await quietly(syncPost(cid, pid))
+  if (hidden) for (const d of stories.docs) await quietly(syncStory(cid, d.data().id))
 }
 
 // Discord en panne ne doit pas faire échouer une action déjà enregistrée.
