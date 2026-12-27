@@ -51,7 +51,6 @@ export async function createPlayer(login, password) {
 }
 
 export const setPlayerAdmin = (uid, admin) => updateDoc(doc(db, 'players', uid), { admin })
-export const removePlayer = (uid) => deleteDoc(doc(db, 'players', uid))
 export const setActiveCharacter = (uid, cid) => updateDoc(doc(db, 'players', uid), { active: cid })
 export const setOwner = (cid, uid) => setDoc(doc(db, 'owners', cid), { uid })
 export const setVerified = (cid, verified) => updateDoc(characterRef(cid), { verified })
@@ -119,6 +118,17 @@ export async function deleteCharacter(character) {
   await batch.commit()
 }
 
+// Supprime un joueur et règle le sort de ses personnages. Son accès part en dernier :
+// si une étape échoue, on peut relancer. La connexion Firebase (Authentication), sans
+// aucun droit une fois players/{uid} effacé, ne se supprime que depuis la console.
+export async function deletePlayer(uid, characters, fate, heir) {
+  for (const character of characters) {
+    if (fate === 'delete') await deleteCharacter(character)
+    if (fate === 'give') await setOwner(character.id, heir)
+  }
+  await deleteDoc(doc(db, 'players', uid))
+}
+
 // ---------- Abonnements ----------
 
 export async function follow(me, target) {
@@ -164,12 +174,13 @@ export async function getFollowIds(cid, side) {
 
 // ---------- Publications ----------
 
-export async function createPost(me, files, caption, characters) {
-  const [photos, thumb] = await Promise.all([Promise.all(files.map((f) => uploadPhoto(f, me.username))), makeThumb(files[0])])
+// `photos` : [{ file, crop }], `ratio` : format commun du carrousel.
+export async function createPost(me, photos, ratio, caption, characters) {
+  const [ids, thumb] = await Promise.all([
+    Promise.all(photos.map((p) => uploadPhoto(p.file, me.username, p.crop))), makeThumb(photos[0].file, photos[0].crop),
+  ])
   const postRef = await addDoc(sub(me.id, 'posts'), {
-    authorId: me.id, caption: caption.trim(), photos: photos.map((p) => p.id), thumb,
-    // Mêmes limites qu'Instagram : du portrait 3:4 au paysage 1,91:1.
-    ratio: Math.min(1.91, Math.max(0.75, photos[0].ratio)),
+    authorId: me.id, caption: caption.trim(), photos: ids, thumb, ratio,
     visibility: me.private ? 'private' : 'public',
     likes: [], commentCount: 0, createdAt: serverTimestamp(),
   })
@@ -234,7 +245,7 @@ export const toggleCommentLike = (post, comment, me, liked) =>
 // ---------- Stories ----------
 
 export async function createStory(me, file, text) {
-  const { id: photoId } = await uploadPhoto(file, me.username)
+  const photoId = await uploadPhoto(file, me.username)
   const ref = doc(sub(me.id, 'stories'))
   const expiresAt = Timestamp.fromMillis(Date.now() + DAY)
   const batch = writeBatch(db)

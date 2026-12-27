@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { collection, onSnapshot } from 'firebase/firestore'
-import { createPlayer, removePlayer, rows, setOwner, setPlayerAdmin, setVerified } from '../data'
+import { createPlayer, rows, setOwner, setPlayerAdmin, setVerified } from '../data'
 import { db } from '../firebase'
 import { plural } from '../format'
 import { useSession } from '../session-context'
+import { DeleteCharacter } from './DeleteCharacter'
+import { DeletePlayer } from './DeletePlayer'
 import { CharacterRow, Empty } from './ui'
 
 export function AdminPage() {
@@ -53,13 +55,18 @@ function Admin() {
           {p.id !== user.uid && (
             <>
               <button type="button" className="secondary" onClick={() => attempt(() => setPlayerAdmin(p.id, !p.admin))}>{p.admin ? 'Retirer admin' : 'Rendre admin'}</button>
-              {removing === p.id
-                ? <button type="button" className="primary red" onClick={() => attempt(() => removePlayer(p.id), 'Accès retiré. Ses personnages restent en ligne.')}>Confirmer</button>
-                : <button type="button" className="secondary" onClick={() => setRemoving(p.id)}>Retirer l'accès</button>}
+              <button type="button" className="secondary danger" onClick={() => setRemoving(p)}>Supprimer</button>
             </>
           )}
         </div>
       ))}
+
+      {removing && (
+        <DeletePlayer
+          player={removing} characters={characters.filter((c) => owners.get(c.id) === removing.id)}
+          others={players.filter((p) => p.id !== removing.id)} close={() => setRemoving(null)}
+        />
+      )}
 
       <h2 className="section">Personnages</h2>
       {[...characters].sort((a, b) => a.username.localeCompare(b.username)).map((c) => (
@@ -69,6 +76,7 @@ function Admin() {
             {!players.some((p) => p.id === owners.get(c.id)) && <option value={owners.get(c.id) ?? ''}>sans joueur</option>}
             {players.map((p) => <option key={p.id} value={p.id}>{p.login}</option>)}
           </select>
+          <DeleteCharacter character={c} />
         </CharacterRow>
       ))}
     </div>

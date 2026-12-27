@@ -7,26 +7,44 @@ const { cloudName, uploadPreset } = emulated ? { cloudName: 'demo-local', upload
 
 const toBlob = (canvas, type, quality) => new Promise((done) => canvas.toBlob(done, type, quality))
 
+const unreadable = (file) => new Error(`« ${file.name} » n'est pas une image lisible ici. Essaie en JPG ou PNG.`)
+
 async function decode(file) {
   try {
     return await createImageBitmap(file)
   } catch {
-    throw new Error(`« ${file.name} » n'est pas une image lisible ici. Essaie en JPG ou PNG.`)
+    throw unreadable(file)
   }
 }
 
-function draw(bitmap, width, height, cover = false) {
+// Prépare une photo choisie pour l'aperçu et le cadrage.
+export async function openPhoto(file) {
+  const image = new Image()
+  image.src = URL.createObjectURL(file)
+  try {
+    await image.decode()
+  } catch {
+    URL.revokeObjectURL(image.src)
+    throw unreadable(file)
+  }
+  return { file, url: image.src, width: image.naturalWidth, height: image.naturalHeight }
+}
+
+// Dessine la partie `crop` de la photo (par défaut, toute la photo).
+const whole = (bitmap) => ({ x: 0, y: 0, width: bitmap.width, height: bitmap.height })
+
+function draw(bitmap, crop, width, height, cover = false) {
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(width)
   canvas.height = Math.round(height)
   const ctx = canvas.getContext('2d')
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  const scale = (cover ? Math.max : Math.min)(canvas.width / bitmap.width, canvas.height / bitmap.height)
-  const w = bitmap.width * scale
-  const h = bitmap.height * scale
+  const scale = (cover ? Math.max : Math.min)(canvas.width / crop.width, canvas.height / crop.height)
+  const w = crop.width * scale
+  const h = crop.height * scale
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h)
+  ctx.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h)
   return canvas
 }
 
@@ -37,24 +55,26 @@ async function encode(canvas, quality) {
 }
 
 // Réduit une photo à 1080 px de large et environ 200 Ko maximum.
-async function compressPhoto(file, maxBytes = 200_000) {
+async function compressPhoto(file, area, maxBytes = 200_000) {
   const bitmap = await decode(file)
+  const crop = area ?? whole(bitmap)
   let side = 1080
   for (;;) {
-    const scale = Math.min(1, side / bitmap.width, (side * 1.8) / bitmap.height)
-    const canvas = draw(bitmap, bitmap.width * scale, bitmap.height * scale)
+    const scale = Math.min(1, side / crop.width, (side * 1.8) / crop.height)
+    const canvas = draw(bitmap, crop, crop.width * scale, crop.height * scale)
     for (const quality of [0.85, 0.75, 0.65, 0.5]) {
       const blob = await encode(canvas, quality)
       if (blob.size <= maxBytes || (side < 700 && quality === 0.5)) {
-        return { blob, ratio: bitmap.width / bitmap.height }
+        return blob
       }
     }
     side *= 0.8
   }
 }
 
-async function squareDataUrl(file, size, maxLength) {
-  const canvas = draw(await decode(file), size, size, true)
+async function squareDataUrl(file, area, size, maxLength) {
+  const bitmap = await decode(file)
+  const canvas = draw(bitmap, area ?? whole(bitmap), size, size, true)
   for (const quality of [0.8, 0.65, 0.5, 0.3]) {
     const blob = await encode(canvas, quality)
     const url = await new Promise((done) => {
@@ -66,14 +86,14 @@ async function squareDataUrl(file, size, maxLength) {
   }
 }
 
-export const makeAvatar = (file) => squareDataUrl(file, 200, 25_000)
-export const makeThumb = (file) => squareDataUrl(file, 320, 45_000)
+export const makeAvatar = (file) => squareDataUrl(file, null, 200, 25_000)
+export const makeThumb = (file, crop) => squareDataUrl(file, crop, 320, 45_000)
 
 // Envoie la photo réduite à Cloudinary, rangée dans un dossier par personnage.
 // Son identifiant est aléatoire : seul Firestore, protégé par les règles, le donne.
-export async function uploadPhoto(file, username) {
+export async function uploadPhoto(file, username, crop) {
   if (!cloudName || !uploadPreset) throw new Error('Cloudinary n\'est pas configuré : voir src/cloudinary-config.js.')
-  const { blob, ratio } = await compressPhoto(file)
+  const blob = await compressPhoto(file, crop)
   const form = new FormData()
   form.append('file', blob, 'photo')
   form.append('upload_preset', uploadPreset)
@@ -85,7 +105,7 @@ export async function uploadPhoto(file, username) {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(result.public_id)) {
     throw new Error('Identifiant de photo inattendu : vérifie le preset Cloudinary (voir README).')
   }
-  return { id: result.public_id, ratio }
+  return result.public_id
 }
 
 export const photoUrl = (id) => `https://res.cloudinary.com/${cloudName}/image/upload/${id}`

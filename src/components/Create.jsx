@@ -1,24 +1,55 @@
 import { useEffect, useState } from 'react'
 import { FiImage, FiX } from 'react-icons/fi'
+import { clampRatio, clampView, cropRect, fillZoom } from '../crop'
 import { createPost, createStory } from '../data'
+import { openPhoto } from '../images'
 import { go } from '../router'
 import { useSession } from '../session-context'
+import { Cropper } from './Cropper'
 import { MentionInput } from './MentionInput'
 import { Avatar, Modal } from './ui'
+
+const FORMATS = [['original', 'Original'], [1, 'Carré'], [3 / 4, 'Portrait'], [1.91, 'Paysage']]
+const WHOLE = { zoom: 1, x: 0.5, y: 0.5 }
 
 export function Create({ close }) {
   const { me, characters, attempt } = useSession()
   const [kind, setKind] = useState('post')
-  const [files, setFiles] = useState([]) // { file, url }
+  const [photos, setPhotos] = useState([]) // { file, url, width, height, view }
+  const [selected, setSelected] = useState(0)
+  const [format, setFormat] = useState('original')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const story = kind === 'story'
   const max = story ? 1 : 10
 
-  const add = (list) => {
-    const added = [...list].filter((f) => f.type.startsWith('image/')).map((file) => ({ file, url: URL.createObjectURL(file) }))
-    setFiles((current) => (story ? added.slice(0, 1) : [...current, ...added].slice(0, max)))
+  const list = photos.slice(0, max)
+  // Un seul format par publication : toutes les photos partagent le même cadre.
+  const ratio = format === 'original' ? (photos[0] ? clampRatio(photos[0].width / photos[0].height) : 1) : format
+  const index = Math.min(selected, list.length - 1)
+  const photo = list[index]
+  const view = photo && clampView(photo.view, photo, ratio)
+  const setView = (next) => setPhotos((all) => all.map((p) => (p.url === photo.url ? { ...p, view: next } : p)))
+  const filled = (p, r) => ({ ...WHOLE, zoom: fillZoom(p, r) })
+
+  const add = (files) => attempt(async () => {
+    const images = [...files].filter((f) => f.type.startsWith('image/'))
+    const added = (await Promise.all(images.slice(0, max).map(openPhoto)))
+      .map((p) => ({ ...p, view: format === 'original' ? WHOLE : filled(p, format) }))
+    setPhotos((current) => (story ? added.slice(0, 1) : [...current, ...added].slice(0, max)))
+    if (!story && added.length) setSelected(Math.min(photos.length, max - 1))
+  })
+  const remove = (url) => {
+    const at = photos.findIndex((p) => p.url === url)
+    setPhotos(photos.filter((p) => p.url !== url))
+    if (at < selected) setSelected(selected - 1)
   }
+  // « Original » montre les photos entières ; un autre format les fait remplir le cadre.
+  const chooseFormat = (value) => {
+    setFormat(value)
+    setPhotos((all) => all.map((p) => ({ ...p, view: value === 'original' ? WHOLE : filled(p, value) })))
+  }
+
   // Coller une image directement (Ctrl+V).
   useEffect(() => {
     const paste = (e) => e.clipboardData.files.length && add(e.clipboardData.files)
@@ -29,9 +60,10 @@ export function Create({ close }) {
   const send = async (e) => {
     e.preventDefault()
     setBusy(true)
-    const list = files.slice(0, max).map((f) => f.file)
     const sent = await attempt(
-      () => (story ? createStory(me, list[0], text) : createPost(me, list, text, characters)),
+      () => (story ? createStory(me, list[0].file, text) : createPost(
+        me, list.map((p) => ({ file: p.file, crop: cropRect(clampView(p.view, p, ratio), p, ratio) })), ratio, text, characters,
+      )),
       story ? 'Story publiée pour 24 h.' : 'Publication partagée.',
     )
     if (!sent) return setBusy(false)
@@ -48,16 +80,32 @@ export function Create({ close }) {
           <button type="button" role="tab" aria-selected={!story} onClick={() => setKind('post')}>Publication</button>
           <button type="button" role="tab" aria-selected={story} onClick={() => setKind('story')}>Story</button>
         </div>
-        <div className="previews">
-          {files.slice(0, max).map(({ url }, i) => (
-            <figure key={url}>
-              <img src={url} alt={`Photo ${i + 1}`} />
-              <button type="button" className="icon" aria-label={`Retirer la photo ${i + 1}`} onClick={() => setFiles(files.filter((f) => f.url !== url))}><FiX /></button>
+        {!story && photo && (
+          <div className="crop-tools">
+            <div className="formats" role="group" aria-label="Format">
+              {FORMATS.map(([value, label]) => (
+                <button type="button" key={label} aria-pressed={format === value} onClick={() => chooseFormat(value)}>{label}</button>
+              ))}
+            </div>
+            <Cropper key={photo.url} photo={photo} ratio={ratio} view={view} onChange={setView} />
+            <div className="formats" role="group" aria-label="Cadrage de cette photo">
+              <button type="button" aria-pressed={view.zoom === 1} onClick={() => setView(WHOLE)}>Photo entière</button>
+              <button type="button" onClick={() => setView(filled(photo, ratio))}>Remplir le cadre</button>
+            </div>
+          </div>
+        )}
+        <div className={`previews ${!story && photo ? 'strip' : ''}`}>
+          {list.map(({ url }, i) => (
+            <figure key={url} className={!story && i === index ? 'on' : ''}>
+              <button type="button" className="preview" onClick={() => setSelected(i)} aria-label={`Régler la photo ${i + 1}`} disabled={story}>
+                <img src={url} alt="" />
+              </button>
+              <button type="button" className="icon" aria-label={`Retirer la photo ${i + 1}`} onClick={() => remove(url)}><FiX /></button>
             </figure>
           ))}
-          {files.length < max && (
+          {list.length < max && (
             <label className="drop">
-              <FiImage /><span>{files.length ? 'Ajouter' : 'Choisir, déposer ou coller une image'}</span>
+              <FiImage /><span>{list.length ? 'Ajouter' : 'Choisir, déposer ou coller une image'}</span>
               <input type="file" accept="image/*" multiple={!story} hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
             </label>
           )}
@@ -66,7 +114,7 @@ export function Create({ close }) {
           multiline rows={story ? 2 : 4} maxLength={story ? 300 : 2200} value={text} onChange={setText}
           label={story ? 'Texte de la story' : 'Légende'} placeholder={story ? 'Texte (facultatif)' : 'Écris une légende… @pseudo pour mentionner'}
         />
-        <button className="primary" disabled={busy || !files.length}>{busy ? 'Envoi…' : story ? 'Publier la story' : 'Partager'}</button>
+        <button className="primary" disabled={busy || !list.length}>{busy ? 'Envoi…' : story ? 'Publier la story' : 'Partager'}</button>
       </form>
     </Modal>
   )

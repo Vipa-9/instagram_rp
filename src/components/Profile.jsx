@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FiArchive, FiBookmark, FiLock, FiTrash2 } from 'react-icons/fi'
+import { FiArchive, FiBookmark, FiLock } from 'react-icons/fi'
 import {
-  deleteCharacter, deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories,
+  deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories,
   profileSource, removeFollow, setHighlight,
 } from '../data'
 import { useFeed, usePostChanges } from '../feed'
@@ -10,6 +10,7 @@ import { useStoryMedia } from '../images'
 import { go } from '../router'
 import { hasUnseen } from '../seen'
 import { useSession } from '../session-context'
+import { DeleteCharacter } from './DeleteCharacter'
 import { PostGrid } from './PostGrid'
 import { Avatar, CharacterRow, Empty, Modal, RichText, Spinner, Verified } from './ui'
 
@@ -83,7 +84,7 @@ function Header({ character, visible, openStories, openDialog }) {
           {me && me.id !== cid && <FollowButton character={character} onChange={refresh} />}
           {editable && <button type="button" className="secondary" onClick={() => openDialog({ type: 'character', character })}>Modifier</button>}
           {me?.id === cid && <button type="button" className="secondary" onClick={() => go('archives')}><FiArchive /> Archives</button>}
-          {editable && <DeleteButton character={character} />}
+          {editable && <DeleteCharacter character={character} onDeleted={() => go('')} />}
         </div>
         {counts && (
           <div className="counts">
@@ -128,33 +129,6 @@ function FollowButton({ character, onChange }) {
     <button type="button" className={status ? 'secondary' : 'primary'} onClick={click} disabled={busy} title={status ? 'Cliquer pour annuler' : undefined}>
       {status === 'accepted' ? 'Abonné(e)' : status === 'pending' ? 'Demandé' : 'S\'abonner'}
     </button>
-  )
-}
-
-function DeleteButton({ character }) {
-  const { attempt } = useSession()
-  const [open, setOpen] = useState(false)
-  const [typed, setTyped] = useState('')
-  const [busy, setBusy] = useState(false)
-  const remove = async (e) => {
-    e.preventDefault()
-    setBusy(true)
-    if (await attempt(() => deleteCharacter(character), 'Personnage supprimé.')) go('')
-    else setBusy(false)
-  }
-  return (
-    <>
-      <button type="button" className="icon" onClick={() => setOpen(true)} aria-label="Supprimer ce personnage"><FiTrash2 /></button>
-      {open && (
-        <Modal title={`Supprimer ${character.username}`} close={() => !busy && setOpen(false)}>
-          <form className="form" onSubmit={remove}>
-            <p>Ses publications, stories et abonnements seront effacés définitivement. Tape son pseudo pour confirmer.</p>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Pseudo à confirmer" autoCapitalize="none" />
-            <button className="primary red" disabled={busy || typed !== character.username}>{busy ? 'Suppression…' : 'Supprimer définitivement'}</button>
-          </form>
-        </Modal>
-      )}
-    </>
   )
 }
 
