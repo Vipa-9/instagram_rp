@@ -87,7 +87,7 @@ export function PostActions({ post, onComment }) {
         <button type="button" className="icon" onClick={onComment} disabled={!allowed} aria-label="Commenter"><FiMessageCircle /></button>
         <button type="button" className="icon" onClick={share} aria-label="Copier le lien"><FiSend /></button>
       </div>
-      <div className="counts">
+      <div className="post-counts">
         {post.likes.length > 0 && <button type="button" onClick={() => setShowLikes(true)}>{plural(post.likes.length, 'J\'aime', 'J\'aime')}</button>}
         {post.commentCount > 0 && <button type="button" onClick={onComment}>{plural(post.commentCount, 'commentaire')}</button>}
       </div>
