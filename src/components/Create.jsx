@@ -2,26 +2,27 @@ import { useEffect, useState } from 'react'
 import { FiImage, FiX } from 'react-icons/fi'
 import { clampRatio, clampView, cropRect, fillZoom } from '../crop'
 import { createPost, createStory } from '../data'
-import { openPhoto } from '../images'
+import { openPhoto, openThumb } from '../images'
 import { go } from '../router'
 import { useSession } from '../session-context'
-import { WHOLE as WHOLE_STORY } from '../story-design'
+import { CARD, WHOLE as WHOLE_STORY } from '../story-design'
 import { Cropper } from './Cropper'
 import { MentionInput } from './MentionInput'
 import { StoryEditor } from './StoryEditor'
-import { Avatar, Modal } from './ui'
+import { Avatar, Modal, Spinner } from './ui'
 
 const FORMATS = [['original', 'Original'], [1, 'Carré'], [3 / 4, 'Portrait'], [1.91, 'Paysage']]
 const NEW_DESIGN = { place: WHOLE_STORY, background: 'flou', layers: [] }
 const WHOLE = { zoom: 1, x: 0.5, y: 0.5 }
 
-export function Create({ close }) {
+// `shared` : publication à partager en story, à la place d'une photo.
+export function Create({ close, shared }) {
   const { me, characters, attempt } = useSession()
-  const [kind, setKind] = useState('post')
+  const [kind, setKind] = useState(shared ? 'story' : 'post')
   const [photos, setPhotos] = useState([]) // { file, url, width, height, view }
   const [selected, setSelected] = useState(0)
   const [format, setFormat] = useState('original')
-  const [design, setDesign] = useState(NEW_DESIGN)
+  const [design, setDesign] = useState(shared ? { ...NEW_DESIGN, place: CARD, post: shared } : NEW_DESIGN)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const story = kind === 'story'
@@ -55,8 +56,15 @@ export function Create({ close }) {
     setPhotos((all) => all.map((p) => ({ ...p, view: value === 'original' ? WHOLE : filled(p, value) })))
   }
 
+  useEffect(() => {
+    if (shared) attempt(async () => setPhotos([{ ...await openThumb(shared), view: WHOLE }]))
+    // La publication ne change pas tant que la fenêtre est ouverte.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Coller une image directement (Ctrl+V).
   useEffect(() => {
+    if (shared) return
     const paste = (e) => e.clipboardData.files.length && add(e.clipboardData.files)
     window.addEventListener('paste', paste)
     return () => window.removeEventListener('paste', paste)
@@ -78,13 +86,16 @@ export function Create({ close }) {
   }
 
   return (
-    <Modal title="Créer" close={() => !busy && close()} className={`create ${story && photo ? 'wide-modal' : ''}`}>
-      <form className="form" onSubmit={send} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files) }}>
+    <Modal title={shared ? 'Partager en story' : 'Créer'} close={() => !busy && close()} className={`create ${story && photo ? 'wide-modal' : ''}`}>
+      <form className="form" onSubmit={send} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (!shared) add(e.dataTransfer.files) }}>
         <p className="as"><Avatar character={me} size={28} /> <strong>{me.username}</strong>{me.private && <span className="muted">compte privé</span>}</p>
-        <div className="tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={!story} onClick={() => setKind('post')}>Publication</button>
-          <button type="button" role="tab" aria-selected={story} onClick={() => setKind('story')}>Story</button>
-        </div>
+        {!shared && (
+          <div className="tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={!story} onClick={() => setKind('post')}>Publication</button>
+            <button type="button" role="tab" aria-selected={story} onClick={() => setKind('story')}>Story</button>
+          </div>
+        )}
+        {shared && !photo && <Spinner />}
         {!story && photo && (
           <div className="crop-tools">
             <div className="formats" role="group" aria-label="Format">
@@ -100,7 +111,7 @@ export function Create({ close }) {
           </div>
         )}
         {story && photo && <StoryEditor key={photo.url} photo={photo} design={design} onChange={setDesign} />}
-        <div className={`previews ${photo ? 'strip' : ''}`}>
+        {!shared && <div className={`previews ${photo ? 'strip' : ''}`}>
           {!story && list.map(({ url }, i) => (
             <figure key={url} className={i === index ? 'on' : ''}>
               <button type="button" className="preview" onClick={() => setSelected(i)} aria-label={`Régler la photo ${i + 1}`}>
@@ -115,7 +126,7 @@ export function Create({ close }) {
               <input type="file" accept="image/*" multiple={!story} hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
             </label>
           )}
-        </div>
+        </div>}
         {!story && (
           <MentionInput
             multiline rows={4} maxLength={2200} value={text} onChange={setText}

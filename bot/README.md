@@ -8,7 +8,7 @@ C'est un petit projet Vercel gratuit, à part du site, qui reste sur GitHub Page
 - **Comptes privés** : leurs publications ne vont jamais dans le salon. Un compte qui devient privé en est retiré.
 - **Abonnements, blocages et déblocages** : annoncés dans un seul fil du salon, y compris ceux des comptes privés, une fois la demande acceptée.
   L'annonce reste après un désabonnement, qui n'est pas annoncé, ou un déblocage, annoncé à la suite. Si le lien est refait, la nouvelle annonce remplace l'ancienne.
-- **Stories** : celles des comptes publics arrivent dans le salon, avec leurs textes écrits sous la photo. Une tâche planifiée (`api/expiration.js`) les retire après 48 h, à une demi-heure ou trois quarts d'heure près.
+- **Stories** : celles des comptes publics arrivent dans le salon, avec leurs textes écrits sous la photo. Une publication partagée en story y apparaît avec sa photo et un lien ; supprimée ou passée en privé, elle retire l'annonce. Une tâche planifiée (`api/expiration.js`) les retire après 48 h, à une demi-heure ou trois quarts d'heure près.
 
 Aucune règle ni index Firestore à redéployer.
 

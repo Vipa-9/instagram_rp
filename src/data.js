@@ -324,6 +324,10 @@ export async function toggleLike(post, me, liked) {
 export const commentsQuery = (post) =>
   query(collection(subDoc(post.authorId, 'posts', post.id), 'comments'), orderBy('createdAt', 'asc'))
 export const postRefOf = (cid, pid) => subDoc(cid, 'posts', pid)
+export async function getPost(cid, pid) {
+  const snap = await getDoc(postRefOf(cid, pid))
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null
+}
 
 export async function addComment(post, me, text, replyTo, characters) {
   const postRef = subDoc(post.authorId, 'posts', post.id)
@@ -360,14 +364,16 @@ export const toggleCommentLike = (post, comment, me, liked) =>
 
 // ---------- Stories ----------
 
-// `design` : { place, background, layers }, voir story-design.js.
+// `design` : { place, background, layers, post }, voir story-design.js. `post` :
+// publication partagée ; seul son identifiant est gardé.
 export async function createStory(me, photo, design, characters) {
   const photoId = await uploadBlob(await composeStory(photo, design), me.username)
   const ref = doc(sub(me.id, 'stories'))
   const expiresAt = Timestamp.fromMillis(Date.now() + STORY_LIFE)
+  const card = design.post && { cid: design.post.authorId, pid: design.post.id, ...design.place }
   const batch = writeBatch(db)
   batch.set(subDoc(me.id, 'storyMedia', ref.id), {
-    photoId, text: '', design: writeDesign(design.layers), open: false, expiresAt,
+    photoId, text: '', design: writeDesign(design.layers, card), open: false, expiresAt,
   })
   batch.set(ref, {
     authorId: me.id, visibility: me.private ? 'private' : 'public',

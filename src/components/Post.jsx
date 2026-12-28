@@ -7,6 +7,7 @@ import { ago, plural } from '../format'
 import { photoUrl } from '../images'
 import { closeOverlay, go } from '../router'
 import { useSession } from '../session-context'
+import { Create } from './Create'
 import { MentionInput } from './MentionInput'
 import { Avatar, CharacterRow, Modal, Name, RichText } from './ui'
 
@@ -71,10 +72,14 @@ export function useLike(post) {
 }
 
 export function PostActions({ post, onComment }) {
-  const { say, byId, isHidden } = useSession()
+  const { say, byId, isHidden, me } = useSession()
   const { liked, like, allowed } = useLike(post)
   const [showLikes, setShowLikes] = useState(false)
-  const share = async () => {
+  const [sharing, setSharing] = useState(null) // null, 'menu' ou 'story'
+  // Une story montrerait un compte privé à d'autres que ses abonnés.
+  const canShare = me && (post.authorId === me.id || byId.get(post.authorId)?.private === false)
+  const copy = async () => {
+    setSharing(null)
     const url = `${window.location.origin}${window.location.pathname}#/p/${post.authorId}/${post.id}`
     await navigator.clipboard.writeText(url).then(() => say('Lien copié.'), () => say(url))
   }
@@ -85,12 +90,20 @@ export function PostActions({ post, onComment }) {
           {liked ? <FaHeart className="liked" /> : <FiHeart />}
         </button>
         <button type="button" className="icon" onClick={onComment} disabled={!allowed} aria-label="Commenter"><FiMessageCircle /></button>
-        <button type="button" className="icon" onClick={share} aria-label="Copier le lien"><FiSend /></button>
+        <button type="button" className="icon" onClick={() => (canShare ? setSharing('menu') : copy())} aria-label={canShare ? 'Partager' : 'Copier le lien'}><FiSend /></button>
       </div>
       <div className="post-counts">
         {post.likes.length > 0 && <button type="button" onClick={() => setShowLikes(true)}>{plural(post.likes.length, 'J\'aime', 'J\'aime')}</button>}
         {post.commentCount > 0 && <button type="button" onClick={onComment}>{plural(post.commentCount, 'commentaire')}</button>}
       </div>
+      {sharing === 'menu' && (
+        <Modal close={() => setSharing(null)} className="menu">
+          <button type="button" onClick={() => setSharing('story')}>Ajouter à ta story</button>
+          <button type="button" onClick={copy}>Copier le lien</button>
+          <button type="button" onClick={() => setSharing(null)}>Annuler</button>
+        </Modal>
+      )}
+      {sharing === 'story' && <Create shared={post} close={() => setSharing(null)} />}
       {showLikes && (
         <Modal title="J'aime" close={() => setShowLikes(false)}>
           <div className="list">
