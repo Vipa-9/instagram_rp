@@ -169,11 +169,15 @@ service cloud.firestore {
       function validProfile() {
         let d = request.resource.data;
         let key = usernameKey(d.username);
-        return d.keys().hasOnly(['username', 'displayName', 'bio', 'avatar', 'private', 'verified', 'pinned', 'createdAt'])
+        return d.keys().hasOnly(['username', 'displayName', 'bio', 'link', 'linkText', 'avatar', 'private', 'verified', 'pinned', 'createdAt'])
           && d.username is string && d.username.size() <= 30 && key.matches('^[a-z0-9._]+$')
           && getAfter(/databases/$(db)/documents/usernames/$(key)).data.cid == cid
           && d.displayName is string && d.displayName.size() <= 60
           && d.bio is string && d.bio.size() <= 300
+          // Le site en fait un lien cliquable : jamais javascript: ni autre chose que http(s).
+          && d.get('link', '') is string && d.get('link', '').size() <= 1000
+          && (d.get('link', '') == '' || d.get('link', '').matches('^https?://[^\\s<>"]+$'))
+          && d.get('linkText', '') is string && d.get('linkText', '').size() <= 60
           && d.avatar is string && d.avatar.size() <= 40000
           && (d.avatar == '' || d.avatar.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
           && d.get('pinned', []) is list && d.get('pinned', []).size() <= 3
