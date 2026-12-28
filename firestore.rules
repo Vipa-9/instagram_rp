@@ -5,7 +5,7 @@ rules_version = '2';
 //   owners/{cid}         quel joueur possède quel perso (jamais public)
 //   usernames/{clé}      réserve un pseudo unique, sans majuscules ni accents
 //   characters/{cid}     profil public d'un perso
-//     followers, following, blocked, blockedBy, posts (+ comments), stories, storyMedia, storyViews, notifications
+//     followers, following, blocked, blockedBy, posts (+ comments), stories, storyMedia, storyViews, storyLikes, notifications
 //
 // Créer un compte Firebase ne donne aucun droit : il faut un document
 // players/{uid}, que seul un admin peut écrire.
@@ -312,6 +312,11 @@ service cloud.firestore {
         allow delete: if owns(cid);
       }
 
+      function storyVisible(sid) {
+        let media = get(/databases/$(db)/documents/characters/$(cid)/storyMedia/$(sid)).data;
+        return media.open == true || media.expiresAt > request.time;
+      }
+
       match /storyMedia/{sid} {
         allow get: if owns(cid)
           || (canView(cid) && (resource.data.open == true || resource.data.expiresAt > request.time));
@@ -343,24 +348,34 @@ service cloud.firestore {
             && after.difference(seenBefore()).hasOnly([who])
             && request.resource.data.viewers.size() == after.size();
         }
-        function stillVisible() {
-          let media = get(/databases/$(db)/documents/characters/$(cid)/storyMedia/$(sid)).data;
-          return media.open == true || media.expiresAt > request.time;
-        }
         allow read, delete: if owns(cid);
         allow create, update: if request.resource.data.keys().hasOnly(['viewers', 'last'])
           && request.resource.data.viewers is list
           && request.resource.data.last != cid
           && addsOnly(request.resource.data.last)
           && canInteract(cid, request.resource.data.last)
-          && stillVisible();
+          && storyVisible(sid);
+      }
+
+      // Un document {story}_{perso} par j'aime : chacun ne lit que les siens,
+      // l'auteur de la story lit la liste.
+      match /storyLikes/{id} {
+        allow get: if owns(cid) || owns(id.split('_')[1]);
+        allow list: if owns(cid);
+        allow create, update: if request.resource.data.keys().hasOnly(['story', 'from', 'createdAt'])
+          && id == request.resource.data.story + '_' + request.resource.data.from
+          && request.resource.data.from != cid
+          && request.resource.data.createdAt == request.time
+          && canInteract(cid, request.resource.data.from)
+          && storyVisible(request.resource.data.story);
+        allow delete: if owns(cid) || owns(id.split('_')[1]);
       }
 
       // ---------- Notifications ----------
       match /notifications/{id} {
         allow read, delete: if owns(cid);
         allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'storyId', 'read', 'createdAt'])
-          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'storyShare', 'follow', 'accept']
+          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'storyShare', 'storyLike', 'follow', 'accept']
           && request.resource.data.from != cid
           && owns(request.resource.data.from) && !isBlocked(cid, request.resource.data.from)
           && request.resource.data.read == false

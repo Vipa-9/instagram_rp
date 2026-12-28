@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FiChevronLeft, FiChevronRight, FiEye, FiTrash2, FiX } from 'react-icons/fi'
-import { addView, deleteStory, getLiveStories, getViewers } from '../data'
+import { FaHeart } from 'react-icons/fa'
+import { FiChevronLeft, FiChevronRight, FiEye, FiHeart, FiTrash2, FiX } from 'react-icons/fi'
+import { addView, deleteStory, getLiveStories, getStoryLikers, getViewers, hasLikedStory, toggleStoryLike } from '../data'
 import { ago, plural } from '../format'
 import { useStoryMedia } from '../images'
 import { go } from '../router'
@@ -60,14 +61,15 @@ export function StoryTray({ openStories }) {
 }
 
 export function StoryViewer({ groups, start, close }) {
-  const { me, byId, canEdit, isHidden, attempt } = useSession()
+  const { user, me, byId, canEdit, canInteract, isHidden, requireMe, attempt } = useSession()
   const [[g, s], setPosition] = useState(() => {
     const unseen = groups[start].stories.findIndex((story) => hasUnseen([story]))
     return [start, Math.max(0, unseen)]
   })
   const [paused, setPaused] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [views, setViews] = useState(null) // { id de la story, viewers }
+  const [views, setViews] = useState(null) // { id de la story, viewers, likers }
+  const [like, setLike] = useState(null) // { key: perso/story, liked }
   const [listing, setListing] = useState(false)
   const dialog = useRef(null)
   const group = groups[g]
@@ -75,8 +77,13 @@ export function StoryViewer({ groups, start, close }) {
   const character = byId.get(group.cid)
   const { photo, failed } = useStoryMedia(story)
   const mine = canEdit(story.authorId)
+  const likeKey = `${me?.id}/${story.id}`
+  const liked = like?.key === likeKey && like.liked
+  // Ceux qui ont aimé d'abord, même si leur vue n'a pas été enregistrée.
+  const likers = new Set(views?.id === story.id ? views.likers : [])
   const viewers = views?.id === story.id
-    ? views.viewers.filter((id) => !isHidden(id)).map((id) => byId.get(id)).filter(Boolean) : null
+    ? [...new Set([...likers, ...views.viewers])].filter((id) => !isHidden(id)).map((id) => byId.get(id)).filter(Boolean) : null
+  const likeCount = viewers?.filter((c) => likers.has(c.id)).length
 
   const move = useCallback((step) => {
     setConfirming(false)
@@ -96,9 +103,17 @@ export function StoryViewer({ groups, start, close }) {
   useEffect(() => {
     if (!mine) return
     let alive = true
-    getViewers(story).then((list) => alive && setViews({ id: story.id, viewers: list }), console.error)
+    Promise.all([getViewers(story), getStoryLikers(story)])
+      .then(([list, likers]) => alive && setViews({ id: story.id, viewers: list, likers }), console.error)
     return () => { alive = false }
   }, [mine, story])
+  useEffect(() => {
+    if (!me || me.id === story.authorId) return
+    let alive = true
+    const key = `${me.id}/${story.id}`
+    hasLikedStory(story, me).catch(() => false).then((liked) => alive && setLike({ key, liked }))
+    return () => { alive = false }
+  }, [me, story])
   useEffect(() => {
     const keys = (e) => {
       if (listing) return
@@ -113,6 +128,14 @@ export function StoryViewer({ groups, start, close }) {
     if (await attempt(() => deleteStory(story), 'Story supprimée.')) {
       close()
       window.dispatchEvent(new Event('published'))
+    }
+  }
+  const toggle = async () => {
+    const actor = requireMe()
+    if (!actor) return user ? undefined : close()
+    setLike({ key: likeKey, liked: !liked })
+    if (!await attempt(() => toggleStoryLike(story, actor, liked))) {
+      setLike((now) => (now.key === likeKey ? { key: likeKey, liked } : now))
     }
   }
   const frozen = paused || confirming || listing || !photo
@@ -147,7 +170,12 @@ export function StoryViewer({ groups, start, close }) {
           </div>
         </div>
         {viewers && (
-          <button type="button" className="story-views" onClick={() => setListing(true)}><FiEye /> {plural(viewers.length, 'vue')}</button>
+          <button type="button" className="story-views" onClick={() => setListing(true)}><FiEye /> {plural(viewers.length, 'vue')}{likeCount > 0 && <><FaHeart className="liked" aria-label="J'aime" /> {likeCount}</>}</button>
+        )}
+        {photo && me?.id !== story.authorId && canInteract(character) && (
+          <button type="button" className="icon story-like" onClick={toggle} disabled={Boolean(me) && like?.key !== likeKey} aria-label={liked ? 'Je n\'aime plus' : 'J\'aime'} aria-pressed={liked}>
+            {liked ? <FaHeart className="liked" /> : <FiHeart />}
+          </button>
         )}
         {photo?.text && <div className="story-text"><span><RichText text={photo.text} /></span></div>}
       </div>
@@ -156,7 +184,11 @@ export function StoryViewer({ groups, start, close }) {
       {listing && viewers && (
         <Modal title={plural(viewers.length, 'vue')} close={() => setListing(false)}>
           <div className="list">
-            {viewers.map((c) => <CharacterRow key={c.id} character={c} onClick={() => { close(); go(`u/${c.username}`) }} />)}
+            {viewers.map((c) => (
+              <CharacterRow key={c.id} character={c} onClick={() => { close(); go(`u/${c.username}`) }}>
+                {likers.has(c.id) && <FaHeart className="liked" aria-label="A aimé" />}
+              </CharacterRow>
+            ))}
             {!viewers.length && <p className="muted center">Personne n'a encore vu cette story.</p>}
           </div>
         </Modal>
