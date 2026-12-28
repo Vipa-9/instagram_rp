@@ -7,11 +7,13 @@ import { PostGrid } from './PostGrid'
 import { CharacterRow, Empty } from './ui'
 
 export function Explore() {
-  const { characters } = useSession()
+  const { characters, blocked, isHidden } = useSession()
   const [search, setSearch] = useState('')
   const needle = fold(search.trim().replace(/^@/, ''))
+  // Un compte que l'on a bloqué reste trouvable, pour pouvoir le débloquer.
   const found = needle
-    ? characters.filter((c) => fold(c.username).includes(needle) || fold(c.displayName).includes(needle)).slice(0, 30)
+    ? characters.filter((c) => (!isHidden(c.id) || blocked.has(c.id))
+      && (fold(c.username).includes(needle) || fold(c.displayName).includes(needle))).slice(0, 30)
     : []
   const feed = useFeed(() => [publicSource()], 18)
   usePostChanges(feed.patch)

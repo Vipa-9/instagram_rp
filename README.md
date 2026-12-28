@@ -55,6 +55,9 @@ npm run dev
 - **Mot de passe oublié** : page Admin, bouton « Mot de passe » du joueur. Le site crée une nouvelle connexion, y transfère la fiche et les
   personnages, et `logins/{identifiant}` pointe dessus ; l'ancienne reste dans Authentication, sans droits. Un admin ne peut pas
   réinitialiser le sien : il faut un second admin.
+- **Bloquer** : menu ••• d'un profil. Le blocage vaut entre deux personnages, dans les deux sens : abonnements retirés, plus de j'aime, de
+  commentaire ni de notification (`firestore.rules` et le bot les refusent), et le site ne les montre plus l'un à l'autre. Un compte public reste
+  lisible sans connexion ou avec un autre personnage.
 - **Effacer vraiment une photo** : supprimer une publication ou une story la retire du site, mais le fichier reste chez Cloudinary et son adresse
   directe marche encore. L'effacer dans la Media Library, dossier `instagram-rp/<pseudo>`.
 - **Envois abusifs** : le nom du preset est visible dans le code du site, donc quelqu'un pourrait envoyer des images sur ton compte Cloudinary

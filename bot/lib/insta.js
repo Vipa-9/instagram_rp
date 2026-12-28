@@ -139,12 +139,16 @@ export function checkCaption(caption) {
   return text
 }
 
-// Aimer et commenter : compte public, le sien, ou abonnement accepté.
+const blockRef = (cid, tid) => db.doc(`characters/${cid}/blocked/${tid}`)
+const BLOCKED = 'Impossible : l\'un de vous deux a bloqué l\'autre.'
+
+// Aimer et commenter : compte public, le sien, ou abonnement accepté, et aucun blocage.
 async function readForAction(t, cid, pid, me) {
-  const [post, author, follower] = await t.getAll(
-    postRef(cid, pid), characterRef(cid), db.doc(`characters/${cid}/followers/${me.id}`),
+  const [post, author, follower, ...blocks] = await t.getAll(
+    postRef(cid, pid), characterRef(cid), db.doc(`characters/${cid}/followers/${me.id}`), blockRef(cid, me.id), blockRef(me.id, cid),
   )
   if (!post.exists || !author.exists) throw new UserError('Cette publication n\'existe plus.')
+  if (blocks.some((d) => d.exists)) throw new UserError(BLOCKED)
   if (author.data().private && cid !== me.id && follower.data()?.status !== 'accepted') {
     throw new UserError(`Le compte de @${author.data().username} est privé : **@${me.username}** doit d'abord être accepté.`)
   }
@@ -173,6 +177,9 @@ export async function addComment(cid, pid, me, text, replyId = null) {
     const post = await readForAction(t, cid, pid, me)
     const target = replyId ? read(await t.get(comments.doc(replyId))) : null
     if (replyId && !target) throw new UserError('Ce commentaire n\'existe plus.')
+    if (target && (await t.getAll(blockRef(target.authorId, me.id), blockRef(me.id, target.authorId))).some((d) => d.exists)) {
+      throw new UserError(BLOCKED)
+    }
     // Comme sur le site, les réponses se rangent toutes sous le premier commentaire.
     const parentId = target ? target.parentId || target.id : null
     t.set(ref, { authorId: me.id, text: body, parentId, likes: [], createdAt: now() })
@@ -218,7 +225,7 @@ export async function whoPlays(name) {
 
 // Mêmes identifiants fixes que le site, pour éviter les doublons.
 async function notify(to, from, type, postAuthor, postId) {
-  if (to === from) return
+  if (to === from || (await db.getAll(blockRef(to, from), blockRef(from, to))).some((d) => d.exists)) return
   const list = db.collection(`characters/${to}/notifications`)
   const ref = type === 'like' ? list.doc(`like_${from}_${postId}`) : list.doc()
   await ref.set({ type, from, postAuthor, postId, read: false, createdAt: now() })

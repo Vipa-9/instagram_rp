@@ -5,7 +5,7 @@ import {
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
-import { tellCharacter, tellComment, tellCounts, tellNewPost, tellPost, tellStory } from './discord'
+import { tellBlock, tellCharacter, tellComment, tellCounts, tellFollow, tellNewPost, tellPost, tellStory } from './discord'
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
@@ -156,6 +156,7 @@ export async function deleteCharacter(character) {
   }
   for (const d of (await getDocs(sub(cid, 'followers'))).docs) await removeFollow(d.id, cid)
   for (const d of (await getDocs(sub(cid, 'following'))).docs) await removeFollow(cid, d.id)
+  for (const d of (await getDocs(sub(cid, 'blocked'))).docs) await unblock(cid, d.id)
   const batch = writeBatch(db)
   batch.delete(usernameRef(character.username))
   batch.delete(characterRef(cid))
@@ -186,7 +187,10 @@ export async function follow(me, target) {
   batch.set(subDoc(target.id, 'followers', me.id), { status, createdAt: serverTimestamp() })
   batch.set(subDoc(me.id, 'following', target.id), { status, createdAt: serverTimestamp() })
   await batch.commit()
-  if (status === 'accepted') notify(target.id, me.id, 'follow')
+  if (status === 'accepted') {
+    notify(target.id, me.id, 'follow')
+    tellFollow(me.id, target.id)
+  }
 }
 
 export async function acceptFollower(cid, followerId) {
@@ -195,6 +199,7 @@ export async function acceptFollower(cid, followerId) {
   batch.set(subDoc(followerId, 'following', cid), { status: 'accepted', createdAt: serverTimestamp() })
   await batch.commit()
   notify(followerId, cid, 'accept')
+  tellFollow(followerId, cid)
 }
 
 export async function removeFollow(followerId, targetId) {
@@ -203,6 +208,29 @@ export async function removeFollow(followerId, targetId) {
   batch.delete(subDoc(followerId, 'following', targetId))
   await batch.commit()
 }
+
+// ---------- Blocages ----------
+
+export async function block(cid, targetId) {
+  const batch = writeBatch(db)
+  batch.set(subDoc(cid, 'blocked', targetId), { createdAt: serverTimestamp() })
+  batch.set(subDoc(targetId, 'blockedBy', cid), { createdAt: serverTimestamp() })
+  for (const [a, b] of [[cid, targetId], [targetId, cid]]) {
+    batch.delete(subDoc(a, 'followers', b))
+    batch.delete(subDoc(b, 'following', a))
+  }
+  await batch.commit()
+  tellBlock(cid, targetId)
+}
+
+export async function unblock(cid, targetId) {
+  const batch = writeBatch(db)
+  batch.delete(subDoc(cid, 'blocked', targetId))
+  batch.delete(subDoc(targetId, 'blockedBy', cid))
+  await batch.commit()
+}
+
+// ---------- Compteurs et listes d'abonnés ----------
 
 const accepted = where('status', '==', 'accepted')
 
@@ -473,6 +501,8 @@ function notifyMentions(type, text, me, characters, authorId, postId, skip = [])
 export const notificationsQuery = (cid) => query(sub(cid, 'notifications'), newest, limit(50))
 export const requestsQuery = (cid) => query(sub(cid, 'followers'), where('status', '==', 'pending'))
 export const followingQuery = (cid) => sub(cid, 'following')
+export const blockedQuery = (cid) => sub(cid, 'blocked')
+export const blockedByQuery = (cid) => sub(cid, 'blockedBy')
 
 export const markRead = (cid, list) =>
   inBatches(list.filter((n) => !n.read), (batch, n) => batch.update(subDoc(cid, 'notifications', n.id), { read: true }))

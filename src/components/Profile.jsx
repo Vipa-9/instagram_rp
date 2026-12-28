@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FiArchive, FiBookmark, FiLock } from 'react-icons/fi'
+import { FiArchive, FiBookmark, FiLock, FiMoreHorizontal, FiSlash } from 'react-icons/fi'
 import {
-  deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories, getPinned,
-  profileSource, removeFollow, setHighlight,
+  block, deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories, getPinned,
+  profileSource, removeFollow, setHighlight, unblock,
 } from '../data'
+import { hasBot } from '../discord'
 import { useFeed, usePostChanges } from '../feed'
 import { longDate, plural } from '../format'
 import { useStoryMedia } from '../images'
@@ -27,15 +28,19 @@ function usePublished() {
 }
 
 export function ProfilePage({ username, openStories, openDialog }) {
-  const { findName, canView, canSeePosts } = useSession()
+  const { findName, canView, canSeePosts, blocked, isHidden, me } = useSession()
   const version = usePublished()
   const character = findName(username ?? '')
   if (!character) return <Empty title="Ce compte n'existe pas">Le pseudo a peut-être changé.</Empty>
-  const visible = canView(character)
+  const mineToUndo = blocked.has(character.id)
+  if (isHidden(character.id) && !mineToUndo) return <Empty title="Compte indisponible">@{character.username} a bloqué @{me.username}.</Empty>
+  const visible = canView(character) && !mineToUndo
   return (
     <div className="wide">
       <Header key={`h${version}${visible}`} character={character} visible={visible} openStories={openStories} openDialog={openDialog} />
-      {canSeePosts(character) ? (
+      {mineToUndo ? (
+        <div className="locked"><FiSlash /><h2>Tu as bloqué ce compte</h2><p>Débloque-le pour revoir ses publications.</p></div>
+      ) : canSeePosts(character) ? (
         <>
           {!visible && <p className="private-note muted"><FiLock /> Compte privé : abonne-toi pour aimer, commenter et voir ses stories.</p>}
           <Posts key={`${version}${character.private}`} cid={character.id} pinnedIds={character.pinned} />
@@ -66,9 +71,10 @@ function Posts({ cid, pinnedIds = [] }) {
 }
 
 function Header({ character, visible, openStories, openDialog }) {
-  const { canEdit, canSeePosts, me } = useSession()
+  const { canEdit, canSeePosts, blocked, me } = useSession()
   const { id: cid } = character
-  const seesPosts = canSeePosts(character)
+  const isBlocked = blocked.has(cid)
+  const seesPosts = canSeePosts(character) && !isBlocked
   const [counts, setCounts] = useState(null)
   const [stories, setStories] = useState([])
   const [highlights, setHighlights] = useState(new Map())
@@ -94,10 +100,11 @@ function Header({ character, visible, openStories, openDialog }) {
       <div className="profile-info">
         <div className="profile-title">
           <h1>{character.username}{character.verified && <Verified />}{character.private && <FiLock className="lock" title="Compte privé" />}</h1>
-          {me && me.id !== cid && <FollowButton character={character} onChange={refresh} />}
+          {me && me.id !== cid && (isBlocked ? <UnblockButton character={character} /> : <FollowButton character={character} onChange={refresh} />)}
           {editable && <button type="button" className="secondary" onClick={() => openDialog({ type: 'character', character })}>Modifier</button>}
           {me?.id === cid && <button type="button" className="secondary" onClick={() => go('archives')}><FiArchive /> Archives</button>}
           {editable && <DeleteCharacter character={character} onDeleted={() => go('')} />}
+          {me && me.id !== cid && !isBlocked && <BlockMenu character={character} />}
         </div>
         {counts && (
           <div className="counts">
@@ -145,15 +152,51 @@ function FollowButton({ character, onChange }) {
   )
 }
 
+export function UnblockButton({ character }) {
+  const { me, attempt } = useSession()
+  const [busy, setBusy] = useState(false)
+  const click = async () => {
+    setBusy(true)
+    if (!await attempt(() => unblock(me.id, character.id), `@${character.username} est débloqué.`)) setBusy(false)
+  }
+  return <button type="button" className="secondary" onClick={click} disabled={busy}>Débloquer</button>
+}
+
+function BlockMenu({ character }) {
+  const { me, attempt } = useSession()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // Une fois le compte bloqué, « Débloquer » remplace ce menu.
+  const click = async () => {
+    setBusy(true)
+    if (!await attempt(() => block(me.id, character.id), `@${character.username} est bloqué.`)) setBusy(false)
+  }
+  return (
+    <>
+      <button type="button" className="icon" onClick={() => setOpen(true)} aria-label="Options"><FiMoreHorizontal /></button>
+      {open && (
+        <Modal close={() => setOpen(false)} className="menu">
+          <p>
+            Bloquer @{character.username} avec @{me.username} ? Vos abonnements seront retirés et vous ne verrez plus rien l'un de l'autre.
+            {hasBot && ' Le blocage sera annoncé sur Discord.'}
+          </p>
+          <button type="button" className="danger" onClick={click} disabled={busy}>Bloquer</button>
+          <button type="button" onClick={() => setOpen(false)}>Annuler</button>
+        </Modal>
+      )}
+    </>
+  )
+}
+
 function People({ cid, side, close }) {
-  const { byId } = useSession()
+  const { byId, isHidden } = useSession()
   const [ids, setIds] = useState(null)
   useEffect(() => { getFollowIds(cid, side).then(setIds, () => setIds([])) }, [cid, side])
   const open = (c) => { close(); go(`u/${c.username}`) }
   return (
     <Modal title={side === 'followers' ? 'Abonnés' : 'Suivis'} close={close}>
       <div className="list">
-        {ids ? ids.map((id) => byId.get(id)).filter(Boolean).map((c) => <CharacterRow key={c.id} character={c} onClick={() => open(c)} />) : <Spinner />}
+        {ids ? ids.filter((id) => !isHidden(id)).map((id) => byId.get(id)).filter(Boolean).map((c) => <CharacterRow key={c.id} character={c} onClick={() => open(c)} />) : <Spinner />}
       </div>
     </Modal>
   )

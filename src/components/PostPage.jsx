@@ -11,6 +11,7 @@ import { Carousel, CommentForm, PostActions, PostHeader, useLike } from './Post'
 import { Avatar, Empty, Modal, Name, RichText, Spinner } from './ui'
 
 export function PostPage({ cid, pid, overlay = false }) {
+  const { isHidden } = useSession()
   const [post, setPost] = useState(undefined) // null = supprimée ou privée
   useEffect(() => onSnapshot(
     postRefOf(cid, pid),
@@ -19,7 +20,7 @@ export function PostPage({ cid, pid, overlay = false }) {
   ), [cid, pid])
 
   const body = post === undefined ? <Spinner />
-    : post === null ? <Empty title="Publication indisponible">Elle a été supprimée, ou le compte est privé.</Empty>
+    : post === null || isHidden(cid) ? <Empty title="Publication indisponible">Elle a été supprimée, ou le compte est privé ou bloqué.</Empty>
       : <PostDetail post={post} setPost={setPost} />
   if (!overlay) return <div className="post-page">{body}</div>
   return (
@@ -31,7 +32,7 @@ export function PostPage({ cid, pid, overlay = false }) {
 }
 
 function PostDetail({ post, setPost }) {
-  const { byId, user } = useSession()
+  const { byId, user, isHidden } = useSession()
   const { liked, like } = useLike(post)
   const [comments, setComments] = useState(null)
   const [replyTo, setReplyTo] = useState(null)
@@ -47,7 +48,7 @@ function PostDetail({ post, setPost }) {
     commentsQuery({ id, authorId }), (snap) => setComments(rows(snap)), () => setComments([]),
   ), [id, authorId])
 
-  const list = comments || []
+  const list = (comments || []).filter((c) => !isHidden(c.authorId))
   const ids = new Set(list.map((c) => c.id))
   // Une réponse dont le commentaire d'origine a été supprimé remonte d'un niveau.
   const roots = list.filter((c) => !c.parentId || !ids.has(c.parentId))

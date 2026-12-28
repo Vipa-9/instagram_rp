@@ -71,7 +71,7 @@ export function useLike(post) {
 }
 
 export function PostActions({ post, onComment }) {
-  const { say, byId } = useSession()
+  const { say, byId, isHidden } = useSession()
   const { liked, like, allowed } = useLike(post)
   const [showLikes, setShowLikes] = useState(false)
   const share = async () => {
@@ -94,7 +94,7 @@ export function PostActions({ post, onComment }) {
       {showLikes && (
         <Modal title="J'aime" close={() => setShowLikes(false)}>
           <div className="list">
-            {post.likes.map((id) => byId.get(id)).filter(Boolean).map((c) => <CharacterRow key={c.id} character={c} />)}
+            {post.likes.filter((id) => !isHidden(id)).map((id) => byId.get(id)).filter(Boolean).map((c) => <CharacterRow key={c.id} character={c} />)}
           </div>
         </Modal>
       )}

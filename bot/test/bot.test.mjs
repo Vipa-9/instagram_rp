@@ -5,6 +5,7 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { after, before, beforeEach, test } from 'node:test'
+import { Timestamp } from 'firebase-admin/firestore'
 import { SignJWT, UnsecuredJWT } from 'jose'
 import sharp from 'sharp'
 import { fold } from '../lib/username.js'
@@ -70,7 +71,8 @@ const { db } = await import('../lib/firebase.js')
 const discord = await import('../api/discord.js')
 const site = await import('../api/site.js')
 const avatar = await import('../api/avatar.js')
-const { expireStories } = await import('../lib/channel.js')
+const { expireStories, syncLink } = await import('../lib/channel.js')
+const { addComment } = await import('../lib/insta.js')
 const { verifyToken } = await import('../lib/token.js')
 
 const wait = async (what, check) => {
@@ -455,4 +457,72 @@ test('/mod supprimer désépingle la publication', async () => {
   await db.doc(`characters/${c}`).update({ pinned: [p, 'autre'] })
   await command('dX', 'mod', { lien: answer }, { sub: 'supprimer', permissions: '8' })
   assert.deepEqual((await db.doc(`characters/${c}`).get()).data().pinned, ['autre'])
+})
+
+async function link(kind, from, to, data = {}) {
+  await db.doc(`characters/${from}/${kind}/${to}`).set({ createdAt: Timestamp.now(), ...(kind === 'following' && { status: 'accepted' }), ...data })
+}
+const threadOf = (word) => [...messages].filter(([, m]) => JSON.stringify(m).includes(word)).map(([id]) => where.get(id))
+
+test('abonnements et blocages : un seul fil dans le salon', async () => {
+  await Promise.all([link('following', ana, bob), link('following', bob, ana)])
+  await Promise.all([fromSite('ana', { action: 'abonnement', cid: ana, id: bob }), fromSite('bob', { action: 'abonnement', cid: bob, id: ana })])
+  await wait('deux abonnements', () => threadOf('abonné(e)').length === 2)
+  await link('blocked', bob, ana)
+  await fromSite('bob', { action: 'blocage', cid: bob, id: ana })
+  await wait('blocage', () => threadOf('** a bloqué **').length === 1)
+  assert.equal(threads.size, 1)
+  const [thread] = threads
+  assert.equal(where.get(thread), 'c1')
+  assert.deepEqual([...threadOf('abonné(e)'), ...threadOf('** a bloqué **')], [thread, thread, thread])
+  assert.equal([...where.values()].filter((place) => place === 'c1').length, 1, 'un seul message dans le salon')
+
+  // Même appel : rien de plus. Abonnement refait : la nouvelle annonce remplace l'ancienne.
+  await syncLink('abonnement', ana, bob)
+  const before = [...messages.keys()]
+  await link('following', ana, bob, { createdAt: Timestamp.fromMillis(Date.now() + 5) })
+  await syncLink('abonnement', ana, bob)
+  assert.equal(threadOf('abonné(e)').length, 2)
+  assert.notDeepEqual([...messages.keys()], before)
+
+  // Fil supprimé à la main : rouvert.
+  threads.clear()
+  await link('blocked', ana, bob)
+  await syncLink('blocage', ana, bob)
+  assert.equal(threads.size, 1)
+})
+
+test('abonnement inventé, en attente ou ancien : rien ; sans droits sur les fils : rien dans le salon', async () => {
+  await syncLink('abonnement', ana, bob)
+  await link('following', ana, bob, { status: 'pending' })
+  await syncLink('abonnement', ana, bob)
+  await link('following', ana, bob, { createdAt: Timestamp.fromMillis(Date.now() - 2 * 3600_000) })
+  await syncLink('abonnement', ana, bob)
+  noThreads = true
+  await link('following', ana, bob)
+  await syncLink('abonnement', ana, bob)
+  assert.equal(messages.size, 0)
+  noThreads = false
+  await syncLink('abonnement', ana, bob)
+  assert.equal(threadOf('abonné(e)').length, 1)
+})
+
+test('blocage : ni j\'aime, ni commentaire, ni mention, dans les deux sens', async () => {
+  const mine = await publish('dA')
+  const theirs = await publish('dB')
+  await link('blocked', ana, bob)
+  await click('dB', `like:${mine.c}:${mine.p}`)
+  await click('dA', `like:${theirs.c}:${theirs.p}`)
+  await wait('refus', () => answers.filter((a) => /bloqué/.test(a)).length === 2)
+  assert.deepEqual((await mine.ref.get()).data().likes, [])
+  assert.deepEqual((await theirs.ref.get()).data().likes, [])
+  await publish('dB', 'Avec @ana_b')
+  assert.equal((await db.collection(`characters/${ana}/notifications`).get()).size, 0)
+
+  // Chez une troisième personne, on ne répond pas à quelqu'un qui nous a bloqué.
+  const third = await addCharacter('chloe', 'uidC')
+  await db.doc(`characters/${third}/posts/publication00001`).set({ ...(await mine.ref.get()).data(), authorId: third })
+  const comment = await addComment(third, 'publication00001', { id: ana, username: 'ana_b' }, 'Bonjour')
+  await assert.rejects(addComment(third, 'publication00001', { id: bob, username: 'bob' }, 'Réponse', comment), /bloqué/)
+  await addComment(third, 'publication00001', { id: bob, username: 'bob' }, 'Bravo')
 })

@@ -29,6 +29,10 @@ export const tellComment = (cid, pid, id) => tell({ action: 'commentaire', cid, 
 export const tellStory = (cid, id) => tell({ action: 'story', cid, id })
 export const tellCharacter = (cid) => tell({ action: 'perso', cid })
 
+// Abonnement accepté, ou blocage : `cid` suit ou bloque `id`.
+export const tellFollow = (cid, id) => tell({ action: 'abonnement', cid, id })
+export const tellBlock = (cid, id) => tell({ action: 'blocage', cid, id })
+
 // J'aime et commentaires en rafale : un seul appel par publication.
 const timers = new Map()
 export function tellCounts(cid, pid) {
