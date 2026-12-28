@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { connectAuthEmulator, getAuth, inMemoryPersistence, initializeAuth } from 'firebase/auth'
 import {
-  clearIndexedDbPersistence, connectFirestoreEmulator, initializeFirestore,
+  CACHE_SIZE_UNLIMITED, clearIndexedDbPersistence, connectFirestoreEmulator, initializeFirestore,
   persistentLocalCache, persistentMultipleTabManager,
 } from 'firebase/firestore'
 import { firebaseConfig } from './firebase-config'
@@ -15,9 +15,10 @@ export const isConfigured = Boolean(config.apiKey && config.projectId)
 const app = isConfigured ? initializeApp(config) : null
 export const auth = app && getAuth(app)
 
-// Le cache local évite de relire (et de repayer en quota) ce qui n'a pas changé.
+// Le cache local évite de relire (et de repayer en quota) ce qui n'a pas changé. Sans
+// limite de taille : characters.js compte sur les persos qui y sont gardés.
 export const db = app && initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+  localCache: persistentLocalCache({ cacheSizeBytes: CACHE_SIZE_UNLIMITED, tabManager: persistentMultipleTabManager() }),
 })
 
 if (app && emulated) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { FiArchive, FiBookmark, FiLink, FiLock, FiMoreHorizontal, FiSlash } from 'react-icons/fi'
 import {
-  block, deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories, getPinned,
+  block, deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStoriesOf, getPinned,
   profileSource, removeFollow, setHighlight, unblock,
 } from '../data'
 import { hasBot } from '../discord'
@@ -86,9 +86,9 @@ function Header({ character, visible, openStories, openDialog }) {
   useEffect(() => {
     refresh()
     if (!visible) return
-    getLiveStories(character.private ? [cid] : []).then((map) => setStories(map.get(cid) || []))
+    getLiveStoriesOf(cid).then(setStories, console.error)
     getHighlights(cid).then(setHighlights, console.error)
-  }, [cid, visible, character.private, refresh])
+  }, [cid, visible, refresh])
 
   const count = (n, one, many, side) => (
     <button type="button" disabled={!side || !n} onClick={() => setPeople(side)}><strong>{(n ?? 0).toLocaleString('fr-FR')}</strong> {n > 1 ? many : one}</button>

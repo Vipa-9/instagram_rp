@@ -9,6 +9,11 @@ import { MENTION, fold, isUsername } from './username.js'
 const now = () => FieldValue.serverTimestamp()
 const read = (snap) => (snap.exists ? { id: snap.id, ...snap.data() } : null)
 export const characterRef = (cid) => db.doc(`characters/${cid}`)
+// Le site ne relit un perso que si sa date change dans directory/characters.
+async function changeCharacter(cid, change) {
+  await characterRef(cid).update(change)
+  await db.doc('directory/characters').set({ [cid]: FieldValue.serverTimestamp() }, { merge: true })
+}
 export const postRef = (cid, pid) => db.doc(`characters/${cid}/posts/${pid}`)
 
 // ---------- Joueurs et personnages ----------
@@ -216,7 +221,7 @@ export async function deletePost(cid, pid) {
   if (!(await ref.get()).exists) throw new UserError('Publication introuvable.')
   await db.recursiveDelete(ref)
   const author = (await characterRef(cid).get()).data()
-  if (author?.pinned?.includes(pid)) await characterRef(cid).update({ pinned: FieldValue.arrayRemove(pid) })
+  if (author?.pinned?.includes(pid)) await changeCharacter(cid, { pinned: FieldValue.arrayRemove(pid) })
 }
 
 // Accepte le lien d'une publication, copié depuis le site ou le bouton « Voir ».
@@ -228,7 +233,7 @@ export function parsePostLink(text) {
 
 export async function toggleVerified(name) {
   const character = await findCharacter(name)
-  await characterRef(character.id).update({ verified: !character.verified })
+  await changeCharacter(character.id, { verified: !character.verified })
   return { ...character, verified: !character.verified }
 }
 

@@ -18,6 +18,17 @@ const sub = (cid, name) => collection(db, 'characters', cid, name)
 const subDoc = (cid, name, id) => doc(db, 'characters', cid, name, id)
 export const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }))
 
+// Date du dernier changement de chaque perso, à mettre à jour dans le même lot que lui :
+// c'est elle qui fait relire le perso aux autres (voir characters.js).
+export const versionsRef = () => doc(db, 'directory', 'characters')
+const touch = (batch, cid) => batch.set(versionsRef(), { [cid]: serverTimestamp() }, { merge: true })
+async function changeCharacter(cid, change) {
+  const batch = writeBatch(db)
+  batch.update(characterRef(cid), change)
+  touch(batch, cid)
+  await batch.commit()
+}
+
 async function inBatches(items, apply, size = 400) {
   for (let i = 0; i < items.length; i += size) {
     const batch = writeBatch(db)
@@ -92,7 +103,7 @@ export const setPlayerAdmin = (uid, admin) => updateDoc(doc(db, 'players', uid),
 export const setActiveCharacter = (uid, cid) => updateDoc(doc(db, 'players', uid), { active: cid })
 export const setOwner = (cid, uid) => setDoc(doc(db, 'owners', cid), { uid })
 export async function setVerified(cid, verified) {
-  await updateDoc(characterRef(cid), { verified })
+  await changeCharacter(cid, { verified })
   tellCharacter(cid)
 }
 
@@ -114,6 +125,7 @@ export async function createCharacter(uid, profile) {
   batch.set(doc(db, 'owners', ref.id), { uid })
   batch.set(usernameRef(profile.username), { cid: ref.id })
   batch.set(ref, { ...profile, verified: false, createdAt: serverTimestamp() })
+  touch(batch, ref.id)
   await batch.commit()
   return ref.id
 }
@@ -127,6 +139,7 @@ export async function updateCharacter(before, profile) {
     batch.set(usernameRef(profile.username), { cid: before.id })
   }
   batch.update(characterRef(before.id), profile)
+  touch(batch, before.id)
   await batch.commit()
   tellCharacter(before.id) // devenu privé : ses publications quittent Discord
   await syncVisibility(before.id, profile.private)
@@ -160,6 +173,7 @@ export async function deleteCharacter(character) {
   const batch = writeBatch(db)
   batch.delete(usernameRef(character.username))
   batch.delete(characterRef(cid))
+  touch(batch, cid)
   batch.delete(doc(db, 'owners', cid))
   await batch.commit()
   tellCharacter(cid)
@@ -299,10 +313,10 @@ export async function getPinned(cid, ids) {
 export async function pin(post, character) {
   const others = (await getPinned(post.authorId, character.pinned)).map((p) => p.id).filter((id) => id !== post.id)
   if (others.length >= MAX_PINNED) throw new Error(`${MAX_PINNED} publications épinglées au maximum : désépingle-en une d'abord.`)
-  await updateDoc(characterRef(post.authorId), { pinned: [post.id, ...others] })
+  await changeCharacter(post.authorId, { pinned: [post.id, ...others] })
 }
 
-export const unpin = (post) => updateDoc(characterRef(post.authorId), { pinned: arrayRemove(post.id) })
+export const unpin = (post) => changeCharacter(post.authorId, { pinned: arrayRemove(post.id) })
 
 async function erasePost(post) {
   const ref = subDoc(post.authorId, 'posts', post.id)
@@ -380,6 +394,7 @@ export async function createStory(me, photo, design, characters) {
     highlight: '', createdAt: serverTimestamp(), expiresAt,
   })
   await batch.commit()
+  liveStories = null
   const author = design.post?.authorId
   if (author) notify(author, me.id, 'storyShare', design.post, ref.id)
   notifyMentions('storyMention', design.layers.map((l) => l.text).join('\n'), me, characters, me.id, null, [author])
@@ -401,26 +416,44 @@ export async function deleteStory(story) {
   batch.delete(subDoc(story.authorId, 'storyViews', story.id))
   batch.delete(subDoc(story.authorId, 'stories', story.id))
   await batch.commit()
+  liveStories = null
   tellStory(story.authorId, story.id)
 }
 
 const byDate = (a, b) => (a.createdAt?.toMillis() ?? Infinity) - (b.createdAt?.toMillis() ?? Infinity)
 
+// Heure arrondie : la même requête, relancée peu après, ne repaie que les nouveautés.
+const HOUR = 60 * 60 * 1000
+const alive = () => where('expiresAt', '>', Timestamp.fromMillis(Math.floor(Date.now() / HOUR) * HOUR))
+const isAlive = (story) => story.expiresAt.toMillis() > Date.now()
+
 // Stories en cours : comptes publics, plus comptes privés visibles par le perso.
+// Gardées 5 minutes, car la barre se recharge à chaque retour sur la page.
+let liveStories = null // { key, at, found }
 export async function getLiveStories(privateIds) {
-  const alive = where('expiresAt', '>', Timestamp.now())
-  const results = await Promise.allSettled([
-    getDocs(query(collectionGroup(db, 'stories'), where('visibility', '==', 'public'), alive)),
-    ...privateIds.map((cid) => getDocs(query(sub(cid, 'stories'), alive))),
-  ])
-  if (results[0].status === 'rejected') console.error(results[0].reason)
+  const key = [...privateIds].sort().join()
+  if (liveStories?.key !== key || Date.now() - liveStories.at > 5 * 60 * 1000) {
+    const now = { key, at: Date.now(), found: loadLiveStories(privateIds) }
+    liveStories = now
+    now.found.then(({ complete }) => { if (!complete && liveStories === now) liveStories = null })
+  }
   const groups = new Map()
-  results.filter((r) => r.status === 'fulfilled').flatMap((r) => rows(r.value)).sort(byDate).forEach((story) => {
-    if (!groups.has(story.authorId)) groups.set(story.authorId, new Map())
-    groups.get(story.authorId).set(story.id, story)
-  })
-  return new Map([...groups].map(([cid, stories]) => [cid, [...stories.values()]]))
+  for (const story of (await liveStories.found).stories.filter(isAlive)) {
+    groups.set(story.authorId, [...(groups.get(story.authorId) ?? []), story])
+  }
+  return groups
 }
+
+async function loadLiveStories(privateIds) {
+  const all = (visibility) => getDocs(query(collectionGroup(db, 'stories'), where('visibility', '==', visibility), alive()))
+  const results = await Promise.allSettled([all('public'), ...(privateIds.length ? [all('private')] : [])])
+  results.filter((r) => r.status === 'rejected').forEach((r) => console.error(r.reason))
+  const stories = results.flatMap((r) => (r.status === 'fulfilled' ? rows(r.value) : []))
+    .filter((s) => s.visibility === 'public' || privateIds.includes(s.authorId)).sort(byDate)
+  return { stories, complete: results.every((r) => r.status === 'fulfilled') }
+}
+
+export const getLiveStoriesOf = async (cid) => rows(await getDocs(query(sub(cid, 'stories'), alive()))).filter(isAlive).sort(byDate)
 
 // Un document par story : une écriture par perso qui la voit, une lecture pour la liste.
 export const addView = (story, me) =>
@@ -468,10 +501,10 @@ const newest = orderBy('createdAt', 'desc')
 
 export const publicSource = () => query(allPosts(), isPublic, newest)
 export const profileSource = (cid) => query(sub(cid, 'posts'), newest)
-export function followedSources(publicIds) {
+export function followedSources(ids, visibility) {
   const sources = []
-  for (let i = 0; i < publicIds.length; i += 30) {
-    sources.push(query(allPosts(), isPublic, where('authorId', 'in', publicIds.slice(i, i + 30)), newest))
+  for (let i = 0; i < ids.length; i += 30) {
+    sources.push(query(allPosts(), where('visibility', '==', visibility), where('authorId', 'in', ids.slice(i, i + 30)), newest))
   }
   return sources
 }
@@ -552,10 +585,17 @@ export const followingQuery = (cid) => sub(cid, 'following')
 export const blockedQuery = (cid) => sub(cid, 'blocked')
 export const blockedByQuery = (cid) => sub(cid, 'blockedBy')
 
-export const markRead = (cid, list) =>
-  inBatches(list.filter((n) => !n.read), (batch, n) => batch.update(subDoc(cid, 'notifications', n.id), { read: true }))
+export const markRead = (cid, list) => {
+  unread.delete(cid)
+  return inBatches(list.filter((n) => !n.read), (batch, n) => batch.update(subDoc(cid, 'notifications', n.id), { read: true }))
+}
 
+// Gardé 5 minutes : la liste des persos le demande pour chacun à chaque ouverture.
+const unread = new Map()
 export async function countUnread(cid) {
-  const snap = await getCountFromServer(query(sub(cid, 'notifications'), where('read', '==', false)))
-  return snap.data().count
+  const known = unread.get(cid)
+  if (known && Date.now() - known.at < 5 * 60 * 1000) return known.count
+  const { count } = (await getCountFromServer(query(sub(cid, 'notifications'), where('read', '==', false)))).data()
+  unread.set(cid, { at: Date.now(), count })
+  return count
 }
