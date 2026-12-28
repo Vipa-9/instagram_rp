@@ -3,6 +3,7 @@ import { doc, getDoc } from 'firebase/firestore'
 import { cloudinaryConfig } from './cloudinary-config'
 import { db, emulated } from './firebase'
 import { photoSize, readDesign } from './story-design'
+import { fold } from './username'
 
 const { cloudName, uploadPreset } = emulated ? { cloudName: 'demo-local', uploadPreset: 'demo' } : cloudinaryConfig
 
@@ -129,7 +130,7 @@ export async function uploadBlob(blob, username) {
   const form = new FormData()
   form.append('file', blob, 'photo')
   form.append('upload_preset', uploadPreset)
-  form.append('asset_folder', `instagram-rp/${username}`)
+  form.append('asset_folder', `instagram-rp/${fold(username)}`)
   const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: form })
     .catch(() => { throw new Error('Envoi de la photo impossible. Vérifie ton réseau.') })
   const result = await response.json().catch(() => ({}))
@@ -144,7 +145,7 @@ export const photoUrl = (id) => `https://res.cloudinary.com/${cloudName}/image/u
 
 const loaded = new Map()
 
-// Image et texte d'une story. Refusé par les règles après 24 h, sauf à la une.
+// Image et texte d'une story. Refusé par les règles après 48 h, sauf à la une.
 function loadStory({ authorId, id }) {
   if (!loaded.has(id)) {
     const promise = getDoc(doc(db, 'characters', authorId, 'storyMedia', id)).then(async (snap) => {

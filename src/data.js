@@ -9,9 +9,9 @@ import { tellCharacter, tellComment, tellCounts, tellNewPost, tellPost, tellStor
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
+import { MENTION, fold, isUsername } from './username'
 
-export const DAY = 24 * 60 * 60 * 1000
-export const USERNAME = /^[a-z0-9._]{1,30}$/
+const STORY_LIFE = 48 * 60 * 60 * 1000
 
 const characterRef = (cid) => doc(db, 'characters', cid)
 const sub = (cid, name) => collection(db, 'characters', cid, name)
@@ -98,11 +98,13 @@ export async function setVerified(cid, verified) {
 
 // ---------- Personnages ----------
 
+const usernameRef = (username) => doc(db, 'usernames', fold(username))
+
 async function assertUsernameFree(username) {
-  if (!USERNAME.test(username)) {
-    throw new Error('Pseudo : 30 caractères max, minuscules sans accent, chiffres, points et tirets bas.')
+  if (!isUsername(username)) {
+    throw new Error('Pseudo : 30 caractères max, lettres (accents compris), chiffres, points et tirets bas.')
   }
-  if ((await getDoc(doc(db, 'usernames', username))).exists()) throw new Error(`@${username} est déjà pris.`)
+  if ((await getDoc(usernameRef(username))).exists()) throw new Error(`@${username} est déjà pris, peut-être avec d'autres majuscules ou accents.`)
 }
 
 export async function createCharacter(uid, profile) {
@@ -110,7 +112,7 @@ export async function createCharacter(uid, profile) {
   const ref = doc(collection(db, 'characters'))
   const batch = writeBatch(db)
   batch.set(doc(db, 'owners', ref.id), { uid })
-  batch.set(doc(db, 'usernames', profile.username), { cid: ref.id })
+  batch.set(usernameRef(profile.username), { cid: ref.id })
   batch.set(ref, { ...profile, verified: false, createdAt: serverTimestamp() })
   await batch.commit()
   return ref.id
@@ -118,10 +120,11 @@ export async function createCharacter(uid, profile) {
 
 export async function updateCharacter(before, profile) {
   const batch = writeBatch(db)
-  if (profile.username !== before.username) {
+  // Changer seulement les majuscules ou les accents garde la même réservation.
+  if (fold(profile.username) !== fold(before.username)) {
     await assertUsernameFree(profile.username)
-    batch.delete(doc(db, 'usernames', before.username))
-    batch.set(doc(db, 'usernames', profile.username), { cid: before.id })
+    batch.delete(usernameRef(before.username))
+    batch.set(usernameRef(profile.username), { cid: before.id })
   }
   batch.update(characterRef(before.id), profile)
   await batch.commit()
@@ -154,7 +157,7 @@ export async function deleteCharacter(character) {
   for (const d of (await getDocs(sub(cid, 'followers'))).docs) await removeFollow(d.id, cid)
   for (const d of (await getDocs(sub(cid, 'following'))).docs) await removeFollow(cid, d.id)
   const batch = writeBatch(db)
-  batch.delete(doc(db, 'usernames', character.username))
+  batch.delete(usernameRef(character.username))
   batch.delete(characterRef(cid))
   batch.delete(doc(db, 'owners', cid))
   await batch.commit()
@@ -242,10 +245,31 @@ export async function editCaption(post, caption) {
 
 // Sans serveur, on ne peut pas effacer le fichier chez Cloudinary : il y reste,
 // à supprimer au besoin dans sa Media Library (dossier instagram-rp/<pseudo>).
-export async function deletePost(post) {
+export async function deletePost(post, pinned) {
+  if (pinned) await unpin(post)
   await erasePost(post)
   tellPost(post.authorId, post.id)
 }
+
+// ---------- Publications épinglées ----------
+
+const MAX_PINNED = 3
+
+// Une publication supprimée depuis Discord peut rester dans la liste : on l'ignore.
+export async function getPinned(cid, ids) {
+  const known = (Array.isArray(ids) ? ids : []).slice(0, MAX_PINNED).filter((id) => /^[A-Za-z0-9]+$/.test(id))
+  const snaps = await Promise.all(known.map((id) => getDoc(subDoc(cid, 'posts', id)).catch(() => null)))
+  return snaps.filter((snap) => snap?.exists()).map((snap) => ({ id: snap.id, ...snap.data() }))
+}
+
+// La dernière épinglée passe devant, comme sur Instagram.
+export async function pin(post, character) {
+  const others = (await getPinned(post.authorId, character.pinned)).map((p) => p.id).filter((id) => id !== post.id)
+  if (others.length >= MAX_PINNED) throw new Error(`${MAX_PINNED} publications épinglées au maximum : désépingle-en une d'abord.`)
+  await updateDoc(characterRef(post.authorId), { pinned: [post.id, ...others] })
+}
+
+export const unpin = (post) => updateDoc(characterRef(post.authorId), { pinned: arrayRemove(post.id) })
 
 async function erasePost(post) {
   const ref = subDoc(post.authorId, 'posts', post.id)
@@ -307,7 +331,7 @@ export const toggleCommentLike = (post, comment, me, liked) =>
 export async function createStory(me, photo, design, characters) {
   const photoId = await uploadBlob(await composeStory(photo, design), me.username)
   const ref = doc(sub(me.id, 'stories'))
-  const expiresAt = Timestamp.fromMillis(Date.now() + DAY)
+  const expiresAt = Timestamp.fromMillis(Date.now() + STORY_LIFE)
   const batch = writeBatch(db)
   batch.set(subDoc(me.id, 'storyMedia', ref.id), {
     photoId, text: '', design: writeDesign(design.layers), open: false, expiresAt,
@@ -439,12 +463,10 @@ function notify(to, from, type, post = null) {
   write.catch(() => {}) // déjà envoyée, ou destinataire supprimé : sans gravité
 }
 
-export const MENTION = /@([a-z0-9._]*[a-z0-9_])/gi
-
 // `skip` : personnes déjà prévenues autrement (auteur de la publication, réponse).
 function notifyMentions(type, text, me, characters, authorId, postId, skip = []) {
-  const names = new Set([...text.matchAll(MENTION)].map((m) => m[1].toLowerCase()))
-  characters.filter((c) => names.has(c.username) && !skip.includes(c.id)).slice(0, 10)
+  const names = new Set([...text.matchAll(MENTION)].map((m) => fold(m[1])))
+  characters.filter((c) => names.has(fold(c.username)) && !skip.includes(c.id)).slice(0, 10)
     .forEach((c) => notify(c.id, me.id, type, { authorId, id: postId }))
 }
 

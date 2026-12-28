@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { FiArchive, FiBookmark, FiLock } from 'react-icons/fi'
 import {
-  deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories,
+  deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories, getPinned,
   profileSource, removeFollow, setHighlight,
 } from '../data'
 import { useFeed, usePostChanges } from '../feed'
@@ -27,9 +27,9 @@ function usePublished() {
 }
 
 export function ProfilePage({ username, openStories, openDialog }) {
-  const { characters, canView, canSeePosts } = useSession()
+  const { findName, canView, canSeePosts } = useSession()
   const version = usePublished()
-  const character = characters.find((c) => c.username === username)
+  const character = findName(username ?? '')
   if (!character) return <Empty title="Ce compte n'existe pas">Le pseudo a peut-être changé.</Empty>
   const visible = canView(character)
   return (
@@ -38,7 +38,7 @@ export function ProfilePage({ username, openStories, openDialog }) {
       {canSeePosts(character) ? (
         <>
           {!visible && <p className="private-note muted"><FiLock /> Compte privé : abonne-toi pour aimer, commenter et voir ses stories.</p>}
-          <Posts key={`${version}${character.private}`} cid={character.id} />
+          <Posts key={`${version}${character.private}`} cid={character.id} pinnedIds={character.pinned} />
         </>
       ) : (
         <div className="locked"><FiLock /><h2>Ce compte est privé</h2><p><a href="#/connexion">Connecte-toi</a> pour voir ses publications.</p></div>
@@ -47,10 +47,22 @@ export function ProfilePage({ username, openStories, openDialog }) {
   )
 }
 
-function Posts({ cid }) {
+function Posts({ cid, pinnedIds = [] }) {
   const feed = useFeed(() => [profileSource(cid)], 12)
-  usePostChanges(feed.patch)
-  return <PostGrid feed={feed} empty="Aucune publication" />
+  const [pinned, setPinned] = useState(null)
+  const wanted = JSON.stringify(pinnedIds)
+  useEffect(() => {
+    let alive = true
+    getPinned(cid, JSON.parse(wanted)).then((posts) => alive && setPinned(posts))
+    return () => { alive = false }
+  }, [cid, wanted])
+
+  const patchFeed = feed.patch
+  usePostChanges(useCallback((id, change) => {
+    patchFeed(id, change)
+    setPinned((posts) => posts?.flatMap((p) => (p.id !== id ? [p] : change ? [{ ...p, ...change }] : [])) ?? null)
+  }, [patchFeed]))
+  return pinned ? <PostGrid feed={feed} pinned={pinned} empty="Aucune publication" /> : <Spinner />
 }
 
 function Header({ character, visible, openStories, openDialog }) {
@@ -174,9 +186,9 @@ function Archive({ me, openStories }) {
   return (
     <div className="wide">
       <h1 className="page-title">Archives des stories</h1>
-      <p className="muted">Toi seul(e) vois cette page. Mets une story à la une pour la montrer sur le profil après ses 24 h.</p>
+      <p className="muted">Toi seul(e) vois cette page. Mets une story à la une pour la montrer sur le profil après ses 48 h.</p>
       {stories === null && <Spinner />}
-      {stories?.length === 0 && <Empty title="Aucune story">Tes stories resteront ici après 24 h.</Empty>}
+      {stories?.length === 0 && <Empty title="Aucune story">Tes stories resteront ici après 48 h.</Empty>}
       <div className="grid tall">
         {stories?.map((story) => (
           <div key={story.id} className="cell">

@@ -1,5 +1,6 @@
 import { useImperativeHandle, useRef, useState } from 'react'
 import { useSession } from '../session-context'
+import { fold } from '../username'
 import { Avatar } from './ui'
 
 // Champ de texte avec suggestions de personnages après un @.
@@ -9,13 +10,14 @@ export function MentionInput({ ref, value, onChange, multiline = false, label, .
   const [mention, setMention] = useState(null) // { start, search }
   const [selected, setSelected] = useState(0)
 
+  const needle = mention && fold(mention.search)
   const matches = mention
-    ? characters.filter((c) => c.username.includes(mention.search) || c.displayName.toLowerCase().includes(mention.search)).slice(0, 5)
+    ? characters.filter((c) => fold(c.username).includes(needle) || fold(c.displayName).includes(needle)).slice(0, 5)
     : []
 
   const detect = ({ value: typed, selectionStart }) => {
     const found = /(^|\s)@([\p{L}\d._]*)$/u.exec(typed.slice(0, selectionStart))
-    setMention(found && { start: selectionStart - found[2].length, search: found[2].toLowerCase() })
+    setMention(found && { start: selectionStart - found[2].length, search: found[2] })
     setSelected(0)
   }
   const change = (e) => {

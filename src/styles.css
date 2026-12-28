@@ -222,7 +222,8 @@ legend { padding: 0 0 10px; overflow-wrap: anywhere; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / .5); }
 .dots .on { background: #fff; }
 .actions { display: flex; gap: 8px; padding: 6px 0; margin-left: -4px; }
-.likes { display: block; font-weight: 600; margin-bottom: 4px; }
+.counts { display: flex; gap: 14px; font-weight: 600; margin-bottom: 4px; }
+.counts:empty { display: none; }
 .caption { margin-bottom: 4px; }
 .comment-form { display: flex; align-items: center; gap: 10px; padding-top: 6px; }
 .comment-form input { border: 0; background: none; padding: 6px 0; outline-offset: 0; }
@@ -276,7 +277,8 @@ legend { padding: 0 0 10px; overflow-wrap: anywhere; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .grid > * { position: relative; aspect-ratio: 1; background: var(--soft); }
 .grid img { width: 100%; height: 100%; object-fit: cover; }
-.multiple { position: absolute; top: 10px; right: 10px; color: #fff; font-size: 18px; filter: drop-shadow(0 0 3px rgb(0 0 0 / .6)); }
+.multiple, .pinned { position: absolute; top: 10px; right: 10px; color: #fff; font-size: 18px; filter: drop-shadow(0 0 3px rgb(0 0 0 / .6)); }
+.pinned { right: auto; left: 10px; font-size: 16px; }
 .stats { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: #fff; font-weight: 700; background: rgb(0 0 0 / .4); opacity: 0; transition: opacity .15s; }
 .stats svg:last-of-type { margin-left: 12px; }
 .grid button:is(:hover, :focus-visible) .stats { opacity: 1; }
