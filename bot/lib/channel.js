@@ -272,7 +272,8 @@ function storyTexts(media) {
   return [...lines, ...(old ? [old] : [])].join('\n')
 }
 
-function storyMessage({ author, story, media, shared }) {
+// Pas de compteur de j'aime : sur le site, seul l'auteur de la story le voit.
+function storyMessage({ id, author, story, media, shared }) {
   const written = storyTexts(media)
   return card([
     withAvatar(author, `${named(author)}${author.verified ? ' ☑️' : ''}\n${shared ? `a partagé en story la publication de ${named(shared.author)}` : 'a publié une story'}`),
@@ -281,6 +282,7 @@ function storyMessage({ author, story, media, shared }) {
     {
       type: 1,
       components: [
+        { type: 2, style: 2, label: 'J\'aime', custom_id: `story:${author.id}:${id}`, emoji: { name: '❤️' } },
         ...(shared ? [{ type: 2, style: 5, label: 'Voir la publication', url: postUrl(shared.author.id, shared.post.id) }] : []),
         { type: 2, style: 5, label: 'Voir le profil', url: profileUrl(author.username) },
       ],
@@ -295,7 +297,7 @@ async function readStory(cid, id) {
   )
   if (!story.exists || !media.exists || !author.exists) return null
   if (author.data().private || story.data().visibility !== 'public' || story.data().expiresAt.toMillis() <= Date.now()) return null
-  const found = { story: story.data(), media: media.data(), author: { id: cid, ...author.data() } }
+  const found = { id, story: story.data(), media: media.data(), author: { id: cid, ...author.data() } }
   // Publication partagée : supprimée ou passée en privé, elle emporte l'annonce de la story.
   const card = storyLayers(found.media).find((l) => isId(l?.cid) && isId(l.pid))
   if (!card) return found
