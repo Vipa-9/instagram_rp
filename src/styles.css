@@ -186,6 +186,10 @@ legend { padding: 0 0 10px; overflow-wrap: anywhere; }
   background: var(--soft); border-radius: 4px; cursor: grab; touch-action: none; user-select: none;
 }
 .crop:active { cursor: grabbing; }
+/* Ce qui dépasse du cercle ne sera pas visible. */
+.crop.round::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgb(0 0 0 / .6); pointer-events: none; }
+.avatar-crop { display: flex; flex-direction: column; gap: 10px; }
+.avatar-crop .crop { max-width: 260px; }
 .crop img { position: absolute; max-width: none; pointer-events: none; }
 .zoom { display: flex; align-items: center; gap: 10px; }
 .zoom input { flex: 1; accent-color: var(--blue); }

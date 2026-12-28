@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { clampView, cropRect, fillZoom } from '../crop'
 import { createCharacter, updateCharacter } from '../data'
-import { makeAvatar } from '../images'
+import { makeAvatar, openPhoto } from '../images'
 import { go } from '../router'
 import { useSession } from '../session-context'
+import { Cropper } from './Cropper'
 import { MentionInput } from './MentionInput'
 import { Avatar, Modal } from './ui'
 
@@ -12,6 +14,7 @@ export function CharacterForm({ character, close }) {
     username: character?.username ?? '', displayName: character?.displayName ?? '', bio: character?.bio ?? '',
     avatar: character?.avatar ?? '', private: character?.private ?? false,
   })
+  const [photo, setPhoto] = useState(null) // nouvelle photo à cadrer : { file, url, width, height, view }
   const [busy, setBusy] = useState(false)
   const set = (change) => setForm((f) => ({ ...f, ...change }))
 
@@ -21,6 +24,7 @@ export function CharacterForm({ character, close }) {
     const profile = { ...form, username: form.username.normalize('NFC'), displayName: form.displayName.trim(), bio: form.bio.trim() }
     let cid
     const saved = await attempt(async () => {
+      if (photo) profile.avatar = await makeAvatar(photo.file, cropRect(photo.view, photo, 1))
       if (character) await updateCharacter(character, profile)
       else cid = await createCharacter(user.uid, profile)
     }, character ? 'Profil enregistré.' : 'Personnage créé.')
@@ -33,14 +37,24 @@ export function CharacterForm({ character, close }) {
   return (
     <Modal title={character ? 'Modifier le profil' : 'Nouveau personnage'} close={close}>
       <form className="form" onSubmit={save}>
+        {photo && (
+          <div className="avatar-crop">
+            <Cropper key={photo.url} photo={photo} ratio={1} view={photo.view} onChange={(view) => setPhoto((p) => ({ ...p, view }))} round />
+          </div>
+        )}
         <label className="avatar-field">
-          <Avatar character={form} size={72} />
-          <span className="link">{form.avatar ? 'Changer la photo' : 'Ajouter une photo'}</span>
+          {!photo && <Avatar character={form} size={72} />}
+          <span className="link">{photo || form.avatar ? 'Changer la photo' : 'Ajouter une photo'}</span>
           <input
             type="file" accept="image/*" hidden
             onChange={async (e) => {
               const file = e.target.files[0]
-              if (file) await attempt(async () => set({ avatar: await makeAvatar(file) }))
+              e.target.value = ''
+              if (!file) return
+              await attempt(async () => {
+                const opened = await openPhoto(file)
+                setPhoto({ ...opened, view: clampView({ zoom: fillZoom(opened, 1), x: 0.5, y: 0.5 }, opened, 1) })
+              })
             }}
           />
         </label>
