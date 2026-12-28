@@ -54,7 +54,7 @@ export async function POST(request) {
     waitUntil(quietly(syncStory(cid, id)).then(() => quietly(expireStories())))
     return reply(202)
   }
-  if (['abonnement', 'blocage'].includes(action) && isId(cid) && isId(id)) {
+  if (['abonnement', 'blocage', 'deblocage'].includes(action) && isId(cid) && isId(id)) {
     waitUntil(quietly(syncLink(action, cid, id)))
     return reply(202)
   }

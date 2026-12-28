@@ -526,3 +526,38 @@ test('blocage : ni j\'aime, ni commentaire, ni mention, dans les deux sens', asy
   await assert.rejects(addComment(third, 'publication00001', { id: bob, username: 'bob' }, 'Réponse', comment), /bloqué/)
   await addComment(third, 'publication00001', { id: bob, username: 'bob' }, 'Bravo')
 })
+
+test('déblocage : annoncé une fois, seulement après un blocage annoncé', async () => {
+  const said = () => threadOf('** a débloqué **').length
+  const unblock = () => db.doc(`characters/${ana}/blocked/${bob}`).delete()
+  await syncLink('deblocage', ana, bob) // jamais bloqué
+  await link('blocked', ana, bob)
+  await syncLink('blocage', ana, bob)
+  await syncLink('deblocage', ana, bob) // toujours bloqué
+  assert.equal(said(), 0)
+
+  await unblock()
+  await fromSite('ana', { action: 'deblocage', cid: ana, id: bob })
+  await wait('déblocage', () => said() === 1)
+  assert.equal(threadOf('** a bloqué **').length, 1, 'l\'annonce du blocage reste')
+  assert.deepEqual(threadOf('** a débloqué **'), [...threads])
+  const before = [...messages.keys()]
+  await syncLink('deblocage', ana, bob)
+  assert.deepEqual([...messages.keys()], before)
+
+  // Bloqué puis débloqué à nouveau : une annonce de chaque, dans l'ordre.
+  await link('blocked', ana, bob, { createdAt: Timestamp.fromMillis(Date.now() + 5) })
+  await syncLink('blocage', ana, bob)
+  await unblock()
+  await syncLink('deblocage', ana, bob)
+  assert.deepEqual([...messages.values()].map((m) => /a (dé)?bloqué \*\*/.exec(JSON.stringify(m))?.[0]).filter(Boolean), ['a bloqué **', 'a débloqué **'])
+})
+
+test('déblocage : rien si le perso n\'existe plus', async () => {
+  await link('blocked', ana, bob)
+  await syncLink('blocage', ana, bob)
+  await db.doc(`characters/${ana}/blocked/${bob}`).delete()
+  await db.doc(`characters/${ana}`).delete()
+  await syncLink('deblocage', ana, bob)
+  assert.equal(threadOf('** a débloqué **').length, 0)
+})

@@ -5,7 +5,7 @@ import {
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
-import { tellBlock, tellCharacter, tellComment, tellCounts, tellFollow, tellNewPost, tellPost, tellStory } from './discord'
+import { tellBlock, tellCharacter, tellComment, tellCounts, tellFollow, tellNewPost, tellPost, tellStory, tellUnblock } from './discord'
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
@@ -156,7 +156,7 @@ export async function deleteCharacter(character) {
   }
   for (const d of (await getDocs(sub(cid, 'followers'))).docs) await removeFollow(d.id, cid)
   for (const d of (await getDocs(sub(cid, 'following'))).docs) await removeFollow(cid, d.id)
-  for (const d of (await getDocs(sub(cid, 'blocked'))).docs) await unblock(cid, d.id)
+  for (const d of (await getDocs(sub(cid, 'blocked'))).docs) await removeBlock(cid, d.id)
   const batch = writeBatch(db)
   batch.delete(usernameRef(character.username))
   batch.delete(characterRef(cid))
@@ -223,11 +223,16 @@ export async function block(cid, targetId) {
   tellBlock(cid, targetId)
 }
 
-export async function unblock(cid, targetId) {
+async function removeBlock(cid, targetId) {
   const batch = writeBatch(db)
   batch.delete(subDoc(cid, 'blocked', targetId))
   batch.delete(subDoc(targetId, 'blockedBy', cid))
   await batch.commit()
+}
+
+export async function unblock(cid, targetId) {
+  await removeBlock(cid, targetId)
+  tellUnblock(cid, targetId)
 }
 
 // ---------- Compteurs et listes d'abonnés ----------
