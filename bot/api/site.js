@@ -6,6 +6,7 @@ import { expireStories, quietly, syncCharacter, syncComment, syncLink, syncPost,
 import { SITE_URL, isId } from '../lib/config.js'
 import { db } from '../lib/firebase.js'
 import { createLinkCode, unlink } from '../lib/insta.js'
+import { warnQuota } from '../lib/quota.js'
 import { readUid } from '../lib/token.js'
 
 const ORIGINS = [new URL(SITE_URL).origin, 'http://localhost:5173']
@@ -25,7 +26,12 @@ function headers(request) {
 
 export const OPTIONS = (request) => new Response(null, { status: 204, headers: headers(request) })
 
-export async function POST(request) {
+export const POST = (request) => handle(request).catch((error) => {
+  waitUntil(warnQuota(error))
+  throw error
+})
+
+async function handle(request) {
   const reply = (status, body = {}) => Response.json(body, { status, headers: headers(request) })
   const token = request.headers.get('authorization')?.replace(/^Bearer /, '')
   const uid = token && await readUid(token).catch(() => null)

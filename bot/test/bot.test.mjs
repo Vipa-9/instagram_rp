@@ -20,6 +20,7 @@ const uploads = []
 let answers = []
 let early404 = 0
 let nextId = 1
+let direct = [] // messages privés
 
 const server = createServer(async (req, res) => {
   const chunks = []
@@ -42,6 +43,12 @@ const server = createServer(async (req, res) => {
     if (threads.has(source)) return send(400, { code: 160004 })
     threads.add(source)
     return send(201, { id: source })
+  }
+  if (url === '/users/@me/channels') return body.recipient_id === 'admin' ? send(200, { id: 'dm' }) : send(403, { code: 50007 })
+  if (url.startsWith('/channels/dm/messages')) {
+    if (method === 'GET') return send(200, direct)
+    if (!direct.some((m) => m.nonce === body.nonce)) direct.unshift({ ...body, timestamp: new Date().toISOString() })
+    return send(200, {})
   }
   const place = url.split('/')[2]
   if (/^\/channels\/\w+$/.test(url)) {
@@ -642,4 +649,46 @@ test('story : j\'aime comme sur le site, sans compteur public', async () => {
   await media.update({ expiresAt: new Date(Date.now() - 1000) })
   assert.match(await press('dB'), /plus disponible/)
   assert.equal((await db.collection(`characters/${ana}/storyLikes`).get()).size, 0)
+})
+
+test('quota épuisé : un seul message privé par jour, quelle que soit l\'instance', async () => {
+  const { quotaDay } = await import('../lib/quota.js')
+  const at = (time) => { const { start, end } = quotaDay(Date.parse(time)); return [start, end].map((t) => new Date(t).toISOString()) }
+  assert.deepEqual(at('2026-12-28T16:35:00Z'), ['2026-12-28T08:00:00.000Z', '2026-12-29T08:00:00.000Z'])
+  assert.deepEqual(at('2026-12-28T07:59:00Z'), ['2026-12-27T08:00:00.000Z', '2026-12-28T08:00:00.000Z'])
+  assert.deepEqual(at('2027-03-14T18:00:00Z'), ['2027-03-14T08:00:00.000Z', '2027-03-15T07:00:00.000Z']) // heure d'été
+
+  const error = Object.assign(new Error('Quota exceeded.'), { code: 8 })
+  const logs = []
+  const { error: log } = console
+  console.error = (...args) => logs.push(args.join(' '))
+  const down = () => { throw error }
+  const instance = (n) => import(`../lib/quota.js?${n}`)
+  try {
+    process.env.DISCORD_ADMIN_ID = 'ferme'
+    await (await instance('a')).warnQuota(error)
+    assert.match(logs.at(-1), /alerte non envoyée.*50007/)
+    assert.equal(direct.length, 0)
+
+    process.env.DISCORD_ADMIN_ID = 'admin'
+    db.doc = down
+    db.collection = down
+    // Le site, un bouton Discord et le passage régulier, chacun de son côté.
+    await assert.rejects(fromSite('ana', { action: 'story', cid: ana, id: 'story00000000000009' }), /Quota/)
+    await wait('alerte', () => direct.length)
+    assert.match(direct[0].content, /Quota Firebase épuisé.*Retour prévu : .*heure de Bruxelles/s)
+    await Promise.all([1, 2, 3].map(async (n) => (await instance(n)).warnQuota(error)))
+    direct[0].nonce = null // quelques minutes plus tard, Discord a oublié le nonce
+    await (await instance('b')).warnQuota(error)
+    assert.equal(direct.length, 1)
+    direct[0].timestamp = new Date(Date.now() - 86_400_000).toISOString() // le lendemain
+    await (await instance('c')).warnQuota(error)
+    assert.equal(direct.length, 2)
+    await (await instance('d')).warnQuota(new Error('autre'))
+    assert.equal(direct.length, 2)
+  } finally {
+    console.error = log
+    delete db.doc
+    delete db.collection
+  }
 })
