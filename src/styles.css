@@ -222,8 +222,8 @@ legend { padding: 0 0 10px; overflow-wrap: anywhere; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / .5); }
 .dots .on { background: #fff; }
 .actions { display: flex; gap: 8px; padding: 6px 0; margin-left: -4px; }
-.counts { display: flex; gap: 14px; font-weight: 600; margin-bottom: 4px; }
-.counts:empty { display: none; }
+.post-counts { display: flex; gap: 12px; font-weight: 600; margin-bottom: 4px; }
+.post-counts:empty { display: none; }
 .caption { margin-bottom: 4px; }
 .comment-form { display: flex; align-items: center; gap: 10px; padding-top: 6px; }
 .comment-form input { border: 0; background: none; padding: 6px 0; outline-offset: 0; }
