@@ -1,6 +1,7 @@
 // Photos envoyées sur Discord : réduites comme sur le site, puis rangées sur Cloudinary.
 import sharp from 'sharp'
 import { CLOUD_NAME, UPLOAD_PRESET, UserError } from './config.js'
+import { fold } from './username.js'
 
 const API = process.env.CLOUDINARY_API_BASE || 'https://api.cloudinary.com'
 const MAX_BYTES = 20 * 1024 * 1024
@@ -46,7 +47,7 @@ async function upload(image, username) {
   const form = new FormData()
   form.append('file', new Blob([image], { type: 'image/webp' }), 'photo')
   form.append('upload_preset', UPLOAD_PRESET)
-  form.append('asset_folder', `instagram-rp/${username}`)
+  form.append('asset_folder', `instagram-rp/${fold(username)}`)
   const response = await fetch(`${API}/v1_1/${CLOUD_NAME}/image/upload`, {
     method: 'POST', body: form, signal: AbortSignal.timeout(30_000),
   })

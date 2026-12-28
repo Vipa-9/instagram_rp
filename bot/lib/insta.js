@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { MAX_CAPTION, MAX_COMMENT, UserError, isId } from './config.js'
 import { db } from './firebase.js'
+import { MENTION, fold, isUsername } from './username.js'
 
 const now = () => FieldValue.serverTimestamp()
 const read = (snap) => (snap.exists ? { id: snap.id, ...snap.data() } : null)
@@ -25,14 +26,16 @@ async function requirePlayer(discordId) {
   return player
 }
 
-const usernameOf = (text) => {
-  const name = text.trim().replace(/^@/, '').toLowerCase()
-  return /^[a-z0-9._]{1,30}$/.test(name) && !/^\.{1,2}$|^__.*__$/.test(name) ? name : null
+// La clé dans usernames/ : « @Élise » et « elise » désignent le même personnage.
+const usernameKey = (text) => {
+  const name = text.trim().replace(/^@/, '')
+  const key = fold(name)
+  return isUsername(name) && !/^\.{1,2}$|^__.*__$/.test(key) ? key : null
 }
 
 export async function findCharacter(text) {
-  const name = usernameOf(text)
-  const cid = name && (await db.doc(`usernames/${name}`).get()).data()?.cid
+  const key = usernameKey(text)
+  const cid = key && (await db.doc(`usernames/${key}`).get()).data()?.cid
   const character = cid ? read(await characterRef(cid).get()) : null
   if (!character) throw new UserError('Personnage introuvable.')
   return character
@@ -64,7 +67,7 @@ export async function listCharacters(discordId) {
   const player = await requirePlayer(discordId)
   const ids = await ownedIds(player.id)
   const list = ids.length ? (await db.getAll(...ids.map(characterRef))).map(read).filter(Boolean) : []
-  return { active: player.active, list: list.sort((a, b) => a.username.localeCompare(b.username)) }
+  return { active: player.active, list: list.sort((a, b) => a.username.localeCompare(b.username, 'fr')) }
 }
 
 export async function switchCharacter(discordId, name) {
@@ -188,6 +191,8 @@ export async function deletePost(cid, pid) {
   const ref = postRef(cid, pid)
   if (!(await ref.get()).exists) throw new UserError('Publication introuvable.')
   await db.recursiveDelete(ref)
+  const author = (await characterRef(cid).get()).data()
+  if (author?.pinned?.includes(pid)) await characterRef(cid).update({ pinned: FieldValue.arrayRemove(pid) })
 }
 
 // Accepte le lien d'une publication, copié depuis le site ou le bouton « Voir ».
@@ -221,7 +226,7 @@ async function notify(to, from, type, postAuthor, postId) {
 }
 
 async function notifyMentions(type, text, me, postAuthor, postId, skip = []) {
-  const names = [...new Set([...text.matchAll(/@([a-z0-9._]*[a-z0-9_])/gi)].map((m) => usernameOf(m[1])))].filter(Boolean).slice(0, 10)
+  const names = [...new Set([...text.matchAll(MENTION)].map((m) => usernameKey(m[1])))].filter(Boolean).slice(0, 10)
   if (!names.length) return
   const found = await db.getAll(...names.map((n) => db.doc(`usernames/${n}`)))
   const ids = found.map((d) => d.data()?.cid).filter((cid) => cid && !skip.includes(cid))
