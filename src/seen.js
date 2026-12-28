@@ -1,4 +1,5 @@
-// Stories déjà vues, retenues sur l'appareil (72 h suffisent : une story en dure 48).
+// Stories déjà vues (`id`) et vues déjà enregistrées (`perso/id`), retenues sur l'appareil
+// (72 h suffisent : une story en dure 48).
 const KEY = 'stories-vues'
 let seen = {}
 try {
@@ -8,9 +9,14 @@ try {
 
 export const hasUnseen = (stories) => stories.some((s) => !seen[s.id])
 
+export const isKnown = (key) => Boolean(seen[key])
+export function remember(key) {
+  seen[key] = Date.now()
+  try { localStorage.setItem(KEY, JSON.stringify(seen)) } catch { /* idem */ }
+}
+
 export function markSeen(story) {
   if (seen[story.id]) return
-  seen[story.id] = Date.now()
-  try { localStorage.setItem(KEY, JSON.stringify(seen)) } catch { /* idem */ }
+  remember(story.id)
   window.dispatchEvent(new Event('story-seen'))
 }

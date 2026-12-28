@@ -5,7 +5,7 @@ rules_version = '2';
 //   owners/{cid}         quel joueur possède quel perso (jamais public)
 //   usernames/{clé}      réserve un pseudo unique, sans majuscules ni accents
 //   characters/{cid}     profil public d'un perso
-//     followers, following, blocked, blockedBy, posts (+ comments), stories, storyMedia, notifications
+//     followers, following, blocked, blockedBy, posts (+ comments), stories, storyMedia, storyViews, notifications
 //
 // Créer un compte Firebase ne donne aucun droit : il faut un document
 // players/{uid}, que seul un admin peut écrire.
@@ -325,6 +325,31 @@ service cloud.firestore {
         allow update: if owns(cid) && changed().hasOnly(['open'])
           && request.resource.data.open is bool;
         allow delete: if owns(cid);
+      }
+
+      // Persos qui ont vu la story, dans l'ordre. Seul l'auteur lit la liste ; chacun
+      // n'y ajoute que son perso (`last`), si la story lui est encore visible.
+      match /storyViews/{sid} {
+        function seenBefore() {
+          return resource == null ? [].toSet() : resource.data.viewers.toSet();
+        }
+        function addsOnly(who) {
+          let after = request.resource.data.viewers.toSet();
+          return who in after && after.hasAll(seenBefore())
+            && after.difference(seenBefore()).hasOnly([who])
+            && request.resource.data.viewers.size() == after.size();
+        }
+        function stillVisible() {
+          let media = get(/databases/$(db)/documents/characters/$(cid)/storyMedia/$(sid)).data;
+          return media.open == true || media.expiresAt > request.time;
+        }
+        allow read, delete: if owns(cid);
+        allow create, update: if request.resource.data.keys().hasOnly(['viewers', 'last'])
+          && request.resource.data.viewers is list
+          && request.resource.data.last != cid
+          && addsOnly(request.resource.data.last)
+          && canInteract(cid, request.resource.data.last)
+          && stillVisible();
       }
 
       // ---------- Notifications ----------

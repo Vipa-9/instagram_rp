@@ -319,6 +319,10 @@ legend { padding: 0 0 10px; overflow-wrap: anywhere; }
 .story-who { display: flex; align-items: center; gap: 8px; }
 .story-who > :nth-child(3) { flex: 1; opacity: .75; }
 .pill { padding: 6px 12px; border-radius: 16px; background: #c62839; font-weight: 600; }
+.story-views {
+  position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+  border-radius: 99px; background: rgb(0 0 0 / .5); color: #fff; font-weight: 600;
+}
 .story-text { position: absolute; left: 0; right: 0; bottom: 9%; padding: 0 24px; text-align: center; font-size: 17px; pointer-events: none; }
 .story-text > span { display: inline-block; padding: 8px 14px; border-radius: 10px; background: rgb(0 0 0 / .6); }
 .story-text .tag { color: #b9d9ff; pointer-events: auto; }
