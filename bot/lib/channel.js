@@ -299,6 +299,7 @@ export async function expireStories() {
 const LINKS = {
   abonnement: { list: 'following', says: 's\'est abonné(e) à', color: 0x0095f6 },
   blocage: { list: 'blocked', says: 'a bloqué', color: 0xed4956 },
+  deblocage: { list: 'blocked', says: 'a débloqué', color: 0x8e8e8e },
 }
 
 function linkMessage(action, { from, to }) {
@@ -306,13 +307,26 @@ function linkMessage(action, { from, to }) {
   return card([withAvatar(from, `${named(from)} ${says} ${named(to)}`)], color)
 }
 
-// Une demande à un compte privé ne compte qu'une fois acceptée.
+const linkDoc = (action, cid, tid) => db.doc(`discordLinks/${action}_${cid}_${tid}`)
+
+// `at` date le lien, pour ne l'annoncer qu'une fois. Une demande à un compte privé ne
+// compte qu'une fois acceptée. Un déblocage ne laisse rien dans Firestore : sa preuve
+// est un blocage déjà annoncé qui n'existe plus.
 async function readLink(action, cid, tid) {
-  const [link, from, to] = await db.getAll(
+  const [link, from, to, announced] = await db.getAll(
     db.doc(`characters/${cid}/${LINKS[action].list}/${tid}`), characterRef(cid), characterRef(tid),
+    linkDoc('blocage', cid, tid),
   )
-  if (!link.exists || !from.exists || !to.exists || link.data().status === 'pending') return null
-  return { createdAt: link.data().createdAt, from: { id: cid, ...from.data() }, to: { id: tid, ...to.data() } }
+  if (!from.exists || !to.exists) return null
+  let at
+  if (action === 'deblocage') {
+    if (link.exists || !announced.data()?.messageId) return null
+    at = announced.data().at
+  } else {
+    if (!link.exists || link.data().status === 'pending' || !isRecent(link.data())) return null
+    at = link.data().createdAt.toMillis()
+  }
+  return { at, from: { id: cid, ...from.data() }, to: { id: tid, ...to.data() } }
 }
 
 const linksThreadDoc = () => db.doc('discordThreads/abonnements')
@@ -335,17 +349,17 @@ async function linksThread() {
   return null
 }
 
-// Annonce que `cid` suit ou bloque `tid`. L'annonce reste si le lien est défait ; s'il
+// Annonce que `cid` suit, bloque ou débloque `tid`. L'annonce reste si le lien est défait ; s'il
 // est refait, la nouvelle remplace l'ancienne, pour que des clics répétés n'encombrent pas.
 export async function syncLink(action, cid, tid) {
   const found = await readLink(action, cid, tid)
-  if (!found || !isRecent(found)) return
-  const at = found.createdAt.toMillis()
-  const ref = db.doc(`discordLinks/${action}_${cid}_${tid}`)
+  if (!found) return
+  const { at } = found
+  const ref = linkDoc(action, cid, tid)
   const { known, busy } = await readKnown(ref)
   if (busy || known?.at === at) return
   if (known) await removeMessage(ref, known)
-  const stillThere = async () => (await readLink(action, cid, tid))?.createdAt.toMillis() === at
+  const stillThere = async () => (await readLink(action, cid, tid))?.at === at
   const send = async () => {
     const thread = await linksThread()
     if (thread) await sendOnce(ref, { at }, linkMessage(action, found), stillThere, thread)

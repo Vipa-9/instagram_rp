@@ -6,8 +6,8 @@ C'est un petit projet Vercel gratuit, à part du site, qui reste sur GitHub Page
 - **Site → Discord** : après chaque action, le site envoie au bot l'identifiant de la publication. Le bot relit Firestore et met le salon à jour.
 - **Discord → site** : le bot écrit dans Firestore avec une clé de compte de service. Elle contourne `firestore.rules` : c'est `lib/insta.js` qui vérifie les droits.
 - **Comptes privés** : leurs publications ne vont jamais dans le salon. Un compte qui devient privé en est retiré.
-- **Abonnements et blocages** : annoncés dans un seul fil du salon, y compris ceux des comptes privés, une fois la demande acceptée.
-  L'annonce reste après un désabonnement ou un déblocage. Si le lien est refait, la nouvelle annonce remplace l'ancienne.
+- **Abonnements, blocages et déblocages** : annoncés dans un seul fil du salon, y compris ceux des comptes privés, une fois la demande acceptée.
+  L'annonce reste après un désabonnement, qui n'est pas annoncé, ou un déblocage, annoncé à la suite. Si le lien est refait, la nouvelle annonce remplace l'ancienne.
 - **Stories** : celles des comptes publics arrivent dans le salon, avec leurs textes écrits sous la photo. Une tâche planifiée (`api/expiration.js`) les retire après 48 h, à une demi-heure ou trois quarts d'heure près.
 
 Aucune règle ni index Firestore à redéployer.
