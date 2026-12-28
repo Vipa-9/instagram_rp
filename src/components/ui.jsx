@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { FiX } from 'react-icons/fi'
 import { MdVerified } from 'react-icons/md'
-import { MENTION } from '../data'
 import { go } from '../router'
 import { useSession } from '../session-context'
+import { MENTION } from '../username'
 
 export function Avatar({ character, size = 32, ring }) {
   const initial = (character?.displayName || character?.username || '?')[0].toUpperCase()
@@ -27,13 +27,13 @@ export const Verified = () => <MdVerified className="verified" title="Compte vé
 // Texte avec @mentions cliquables et #hashtags colorés.
 // Sans `links`, les mentions sont colorées mais pas cliquables (aperçus).
 export function RichText({ text, links = true }) {
-  const { characters } = useSession()
-  const pattern = new RegExp(`${MENTION.source}|#[\\p{L}\\d_]+`, 'giu')
+  const { findName } = useSession()
+  const pattern = new RegExp(`${MENTION.source}|#[\\p{L}\\d_]+`, 'gu')
   const parts = []
   let last = 0
   for (const match of text.matchAll(pattern)) {
     parts.push(text.slice(last, match.index))
-    const target = match[1] && characters.find((c) => c.username === match[1].toLowerCase())
+    const target = match[1] && findName(match[1])
     parts.push(target
       ? links
         ? <a key={match.index} className="tag" href={`#/u/${target.username}`}>{match[0]}</a>

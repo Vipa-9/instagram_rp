@@ -5,6 +5,7 @@ import { countUnread, requestsQuery } from '../data'
 import { db } from '../firebase'
 import { go } from '../router'
 import { useSession } from '../session-context'
+import { fold } from '../username'
 import { Avatar, CharacterRow, Empty, Modal } from './ui'
 
 function useBadge(cid) {
@@ -50,7 +51,7 @@ export function Navigation({ route, openDialog }) {
             </button>
             {me && <span className="desktop">{link('activite', <FiHeart />, 'Activité', badge)}</span>}
             {me && (
-              <a href={`#/u/${me.username}`} title="Profil" className={route.page === 'u' && route.args[0] === me.username ? 'on' : ''}>
+              <a href={`#/u/${me.username}`} title="Profil" className={route.page === 'u' && fold(route.args[0]) === fold(me.username) ? 'on' : ''}>
                 <span className="nav-icon"><Avatar character={me} size={26} /></span><span className="nav-label">Profil</span>
               </a>
             )}
@@ -77,8 +78,8 @@ export function Switcher({ close, openDialog }) {
     watched.forEach((cid) => countUnread(cid).then((n) => setUnread((u) => ({ ...u, [cid]: n })), () => {}))
   }, [watched])
 
-  const needle = search.trim().toLowerCase()
-  const list = mine.filter((c) => c.username.includes(needle) || c.displayName.toLowerCase().includes(needle))
+  const needle = fold(search.trim())
+  const list = mine.filter((c) => fold(c.username).includes(needle) || fold(c.displayName).includes(needle))
   const choose = async (c) => {
     if (await switchTo(c.id)) {
       close()

@@ -5,6 +5,7 @@ import { auth, db, wipeOnReload } from './firebase'
 import { followingQuery, rows, setActiveCharacter } from './data'
 import { go } from './router'
 import { SessionContext } from './session-context'
+import { fold } from './username'
 
 // Abonnement temps réel ; renvoie `initial` tant que rien n'est arrivé pour `key`.
 function useLive(key, makeRef, read, initial) {
@@ -38,6 +39,7 @@ export function SessionProvider({ children }) {
   )
 
   const byId = useMemo(() => new Map((characters || []).map((c) => [c.id, c])), [characters])
+  const byName = useMemo(() => new Map((characters || []).map((c) => [fold(c.username), c])), [characters])
   const mine = useMemo(() => {
     if (!characters || !ownedIds) return []
     const list = isAdmin ? characters : characters.filter((c) => ownedIds.includes(c.id))
@@ -74,7 +76,7 @@ export function SessionProvider({ children }) {
   }, [say])
 
   const session = {
-    user, player, isAdmin, characters: characters || [], byId, mine, ownedIds: ownedIds || [], me, following, say, attempt,
+    user, player, isAdmin, characters: characters || [], byId, findName: (name) => byName.get(fold(name)), mine, ownedIds: ownedIds || [], me, following, say, attempt,
     // Prêt quand on sait qui regarde : évite un premier fil chargé pour rien.
     ready: characters !== null && user !== undefined
       && (!user || (player !== undefined && (!player || (ownedIds !== null && (!me || following !== null))))),

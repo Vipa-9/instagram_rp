@@ -18,7 +18,7 @@ export function CharacterForm({ character, close }) {
   const save = async (e) => {
     e.preventDefault()
     setBusy(true)
-    const profile = { ...form, displayName: form.displayName.trim(), bio: form.bio.trim() }
+    const profile = { ...form, username: form.username.normalize('NFC'), displayName: form.displayName.trim(), bio: form.bio.trim() }
     let cid
     const saved = await attempt(async () => {
       if (character) await updateCharacter(character, profile)
@@ -47,7 +47,7 @@ export function CharacterForm({ character, close }) {
         <label>Pseudo
           <input
             required maxLength={30} value={form.username} placeholder="prenom.nom" autoCapitalize="none" spellCheck={false}
-            onChange={(e) => set({ username: e.target.value.toLowerCase().replace(/^@/, '').replace(/\s/g, '.') })}
+            onChange={(e) => set({ username: e.target.value.replace(/^@/, '').replace(/\s/g, '.') })}
           />
         </label>
         <label>Nom affiché<input required maxLength={60} value={form.displayName} onChange={(e) => set({ displayName: e.target.value })} /></label>

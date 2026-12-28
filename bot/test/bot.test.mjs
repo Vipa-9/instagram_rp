@@ -2,10 +2,12 @@
 // faux Cloudinary : rien ne touche aux vrais services.
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { after, before, beforeEach, test } from 'node:test'
 import { SignJWT, UnsecuredJWT } from 'jose'
 import sharp from 'sharp'
+import { fold } from '../lib/username.js'
 
 const GUILD = 'g1'
 const messages = new Map()
@@ -101,7 +103,7 @@ const cid = (name) => `${name.replace(/\W|_/g, '')}0000000000000000`.slice(0, 20
 async function addCharacter(username, uid, extra = {}) {
   const id = cid(username)
   await db.doc(`characters/${id}`).set({ username, displayName: username, bio: '', avatar: '', private: false, verified: false, ...extra })
-  await db.doc(`usernames/${username}`).set({ cid: id })
+  await db.doc(`usernames/${fold(username)}`).set({ cid: id })
   await db.doc(`owners/${id}`).set({ uid })
   return id
 }
@@ -424,4 +426,33 @@ test('avatar servi en image', async () => {
   assert.equal((await avatar.GET(new Request(`https://bot.test/api/avatar?perso=${bob}`))).status, 404)
   await publish('dA')
   assert.match(shown(), /bot\.test\/api\/avatar\?perso=/)
+})
+
+test('pseudos avec majuscules et accents : commandes, mentions, liens, dossier des photos', async () => {
+  const [ours, theirs] = await Promise.all(['../lib/username.js', '../../src/username.js'].map((f) => readFile(new URL(f, import.meta.url), 'utf8')))
+  assert.ok(ours.endsWith(theirs), 'bot/lib/username.js doit rester la copie de src/username.js')
+
+  const elise = await addCharacter('Élise.Müller', uidAna)
+  const zo = await addCharacter('zo', uidBob)
+  const zoe = await addCharacter('Zoé', uidBob)
+  for (const typed of ['Élise.Müller', '@élise.müller', 'elise.muller', 'E\u0301LISE.MULLER']) {
+    assert.match(await command('dA', 'perso', { actif: typed }), /@Élise\.Müller/, typed)
+  }
+  assert.match(await command('dA', 'perso', { actif: 'Жoé' }), /introuvable/)
+
+  const { c, ref } = await publish('dA', 'Avec @Zoé.')
+  assert.equal(c, elise)
+  assert.ok(uploads[0].includes('instagram-rp/elise.muller'))
+  assert.equal((await db.collection(`characters/${zoe}/notifications`).get()).size, 1)
+  assert.equal((await db.collection(`characters/${zo}/notifications`).get()).size, 0)
+  await wait('publication', () => messages.size)
+  assert.ok(shown().includes('/#/u/%C3%89lise.M%C3%BCller'))
+  assert.ok((await ref.get()).exists)
+})
+
+test('/mod supprimer désépingle la publication', async () => {
+  const { c, p, answer } = await publish('dA')
+  await db.doc(`characters/${c}`).update({ pinned: [p, 'autre'] })
+  await command('dX', 'mod', { lien: answer }, { sub: 'supprimer', permissions: '8' })
+  assert.deepEqual((await db.doc(`characters/${c}`).get()).data().pinned, ['autre'])
 })

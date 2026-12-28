@@ -69,7 +69,7 @@ export function Create({ close }) {
       () => (story ? createStory(me, list[0], design, characters) : createPost(
         me, list.map((p) => ({ file: p.file, crop: cropRect(clampView(p.view, p, ratio), p, ratio) })), ratio, text, characters,
       )),
-      story ? 'Story publiée pour 24 h.' : 'Publication partagée.',
+      story ? 'Story publiée pour 48 h.' : 'Publication partagée.',
     )
     if (!sent) return setBusy(false)
     close()

@@ -2,15 +2,16 @@ import { useState } from 'react'
 import { publicSource } from '../data'
 import { useFeed, usePostChanges } from '../feed'
 import { useSession } from '../session-context'
+import { fold } from '../username'
 import { PostGrid } from './PostGrid'
 import { CharacterRow, Empty } from './ui'
 
 export function Explore() {
   const { characters } = useSession()
   const [search, setSearch] = useState('')
-  const needle = search.trim().toLowerCase().replace(/^@/, '')
+  const needle = fold(search.trim().replace(/^@/, ''))
   const found = needle
-    ? characters.filter((c) => c.username.includes(needle) || c.displayName.toLowerCase().includes(needle)).slice(0, 30)
+    ? characters.filter((c) => fold(c.username).includes(needle) || fold(c.displayName).includes(needle)).slice(0, 30)
     : []
   const feed = useFeed(() => [publicSource()], 18)
   usePostChanges(feed.patch)

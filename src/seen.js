@@ -1,8 +1,8 @@
-// Stories déjà vues, retenues sur l'appareil (48 h suffisent : une story en dure 24).
+// Stories déjà vues, retenues sur l'appareil (72 h suffisent : une story en dure 48).
 const KEY = 'stories-vues'
 let seen = {}
 try {
-  const limit = Date.now() - 48 * 3600 * 1000
+  const limit = Date.now() - 72 * 3600 * 1000
   seen = Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(KEY)) || {}).filter(([, date]) => date > limit))
 } catch { /* stockage bloqué : tout paraît non vu */ }
 

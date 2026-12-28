@@ -32,7 +32,7 @@ function clip(text, max) {
   return size < chars.length ? `${out}…` : out
 }
 const count = (n) => n.toLocaleString('fr-FR')
-const profileUrl = (username) => `${SITE_URL}/#/u/${username}`
+const profileUrl = (username) => `${SITE_URL}/#/u/${encodeURIComponent(username)}`
 
 // L'avatar est une image intégrée à Firestore : Discord a besoin d'une adresse.
 // `v` change avec l'image, pour que Discord recharge le nouvel avatar.
@@ -286,7 +286,7 @@ export async function syncStory(cid, id) {
   await sendOnce(ref, { cid, id, expiresAt: found.story.expiresAt }, storyMessage(found), () => readStory(cid, id))
 }
 
-// Même gardée « à la une » sur le site, une story quitte le salon après 24 h.
+// Même gardée « à la une » sur le site, une story quitte le salon après 48 h.
 export async function expireStories() {
   const old = await db.collection('discordStories').where('expiresAt', '<=', Timestamp.now()).get()
   for (const d of old.docs) await quietly(d.data().messageId ? removeMessage(d.ref, d.data()) : d.ref.delete())

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { FiChevronLeft, FiChevronRight, FiHeart, FiMessageCircle, FiMoreHorizontal, FiSend } from 'react-icons/fi'
 import { FaHeart } from 'react-icons/fa'
-import { addComment, deletePost, editCaption, toggleLike } from '../data'
+import { addComment, deletePost, editCaption, pin, toggleLike, unpin } from '../data'
 import { announce } from '../feed'
 import { ago, plural } from '../format'
 import { photoUrl } from '../images'
@@ -87,9 +87,10 @@ export function PostActions({ post, onComment }) {
         <button type="button" className="icon" onClick={onComment} disabled={!allowed} aria-label="Commenter"><FiMessageCircle /></button>
         <button type="button" className="icon" onClick={share} aria-label="Copier le lien"><FiSend /></button>
       </div>
-      {post.likes.length > 0 && (
-        <button type="button" className="likes" onClick={() => setShowLikes(true)}>{plural(post.likes.length, 'J\'aime', 'J\'aime')}</button>
-      )}
+      <div className="counts">
+        {post.likes.length > 0 && <button type="button" onClick={() => setShowLikes(true)}>{plural(post.likes.length, 'J\'aime', 'J\'aime')}</button>}
+        {post.commentCount > 0 && <button type="button" onClick={onComment}>{plural(post.commentCount, 'commentaire')}</button>}
+      </div>
       {showLikes && (
         <Modal title="J'aime" close={() => setShowLikes(false)}>
           <div className="list">
@@ -118,7 +119,9 @@ export function PostHeader({ post }) {
 }
 
 function PostMenu({ post, close }) {
-  const { attempt } = useSession()
+  const { attempt, byId } = useSession()
+  const author = byId.get(post.authorId)
+  const pinned = Boolean(author?.pinned?.includes(post.id))
   const [step, setStep] = useState('menu')
   const [caption, setCaption] = useState(post.caption)
   const [busy, setBusy] = useState(false)
@@ -131,9 +134,14 @@ function PostMenu({ post, close }) {
       close()
     } else setBusy(false)
   }
+  const togglePin = async () => {
+    setBusy(true)
+    if (await attempt(() => (pinned ? unpin(post) : pin(post, author)), pinned ? 'Publication désépinglée.' : 'Publication épinglée sur le profil.')) close()
+    else setBusy(false)
+  }
   const remove = async () => {
     setBusy(true)
-    if (await attempt(() => deletePost(post), 'Publication supprimée.')) {
+    if (await attempt(() => deletePost(post, pinned), 'Publication supprimée.')) {
       announce(post.id, null)
       if (window.location.hash.startsWith('#/p/')) closeOverlay()
       else close()
@@ -159,6 +167,7 @@ function PostMenu({ post, close }) {
         </>
       ) : (
         <>
+          <button type="button" onClick={togglePin} disabled={busy}>{pinned ? 'Désépingler du profil' : 'Épingler sur le profil'}</button>
           <button type="button" onClick={() => setStep('edit')}>Modifier la légende</button>
           <button type="button" className="danger" onClick={() => setStep('delete')}>Supprimer</button>
         </>
@@ -221,11 +230,6 @@ export function PostCard({ post }) {
       <Carousel post={post} onDoubleClick={() => !liked && like()} />
       <PostActions post={post} onComment={open} />
       <Caption post={post} />
-      {post.commentCount > 0 && (
-        <button type="button" className="muted" onClick={open}>
-          {post.commentCount > 1 ? `Voir les ${post.commentCount} commentaires` : 'Voir le commentaire'}
-        </button>
-      )}
       <CommentForm post={post} />
     </article>
   )
