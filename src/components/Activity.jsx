@@ -18,7 +18,7 @@ const TEXTS = {
 }
 
 export function ActivityPage() {
-  const { me, byId, attempt } = useSession()
+  const { me, byId, isHidden, attempt } = useSession()
   const [items, setItems] = useState(null)
   const [requests, setRequests] = useState([])
   const cid = me?.id
@@ -40,6 +40,7 @@ export function ActivityPage() {
   }, [cid])
 
   if (!me) return <Empty title="Activité">Choisis d'abord un personnage.</Empty>
+  const shown = items?.filter((n) => byId.has(n.from) && !isHidden(n.from))
   const pending = requests.filter((r) => byId.has(r.id))
   return (
     <div className="narrow">
@@ -52,8 +53,8 @@ export function ActivityPage() {
         </CharacterRow>
       ))}
       {items === null && <Spinner />}
-      {items?.length === 0 && pending.length === 0 && <Empty title="Rien de neuf" />}
-      {items?.filter((n) => byId.has(n.from)).map((n) => (
+      {shown?.length === 0 && pending.length === 0 && <Empty title="Rien de neuf" />}
+      {shown?.map((n) => (
         <div key={n.id} className={n.fresh ? 'fresh' : ''}>
           <CharacterRow
             character={byId.get(n.from)} detail={`${TEXTS[n.type]} ${ago(n.createdAt)}`}

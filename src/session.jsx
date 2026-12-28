@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
 import { auth, db, wipeOnReload } from './firebase'
-import { followingQuery, rows, setActiveCharacter } from './data'
+import { blockedByQuery, blockedQuery, followingQuery, rows, setActiveCharacter } from './data'
 import { go } from './router'
 import { SessionContext } from './session-context'
 import { fold } from './username'
+
+const NOBODY = new Set()
+const idSet = (snap) => new Set((snap ? snap.docs : []).map((d) => d.id))
 
 // Abonnement temps réel ; renvoie `initial` tant que rien n'est arrivé pour `key`.
 function useLive(key, makeRef, read, initial) {
@@ -55,6 +58,11 @@ export function SessionProvider({ children }) {
     (s) => new Map((s ? s.docs : []).map((d) => [d.id, d.data().status])), null,
   )
 
+  const blocked = useLive(me && `blocked/${me.id}`, () => blockedQuery(me.id), idSet, null)
+  const blockedBy = useLive(me && `blockedBy/${me.id}`, () => blockedByQuery(me.id), idSet, null)
+  // Le perso incarné et celui-ci ne se voient plus, quel que soit celui qui a bloqué.
+  const isHidden = (cid) => Boolean(blocked?.has(cid) || blockedBy?.has(cid))
+
   const say = useCallback((message) => setToast({ message, id: Date.now() }), [])
   useEffect(() => {
     if (!toast) return
@@ -77,16 +85,17 @@ export function SessionProvider({ children }) {
 
   const session = {
     user, player, isAdmin, characters: characters || [], byId, findName: (name) => byName.get(fold(name)), mine, ownedIds: ownedIds || [], me, following, say, attempt,
+    blocked: blocked ?? NOBODY, isHidden,
     // Prêt quand on sait qui regarde : évite un premier fil chargé pour rien.
     ready: characters !== null && user !== undefined
-      && (!user || (player !== undefined && (!player || (ownedIds !== null && (!me || following !== null))))),
+      && (!user || (player !== undefined && (!player || (ownedIds !== null && (!me || (following && blocked && blockedBy)))))),
     canEdit: (cid) => isAdmin || Boolean(ownedIds?.includes(cid)),
     canView: (c) => !c.private || isAdmin || c.id === me?.id || Boolean(ownedIds?.includes(c.id))
       || following?.get(c.id) === 'accepted',
     // Les publications d'un compte privé sont visibles sur son profil par tout joueur connecté.
     canSeePosts: (c) => !c.private || Boolean(player),
     // Aimer et commenter demandent que le perso incarné soit abonné et accepté.
-    canInteract: (c) => !c?.private || c.id === me?.id || following?.get(c.id) === 'accepted',
+    canInteract: (c) => !isHidden(c?.id) && (!c?.private || c.id === me?.id || following?.get(c.id) === 'accepted'),
     switchTo: (cid) => attempt(() => setActiveCharacter(uid, cid)),
     // Renvoie le perso incarné, ou explique quoi faire et renvoie null.
     requireMe: () => {

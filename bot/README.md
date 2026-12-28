@@ -6,6 +6,8 @@ C'est un petit projet Vercel gratuit, à part du site, qui reste sur GitHub Page
 - **Site → Discord** : après chaque action, le site envoie au bot l'identifiant de la publication. Le bot relit Firestore et met le salon à jour.
 - **Discord → site** : le bot écrit dans Firestore avec une clé de compte de service. Elle contourne `firestore.rules` : c'est `lib/insta.js` qui vérifie les droits.
 - **Comptes privés** : leurs publications ne vont jamais dans le salon. Un compte qui devient privé en est retiré.
+- **Abonnements et blocages** : annoncés dans un seul fil du salon, y compris ceux des comptes privés, une fois la demande acceptée.
+  L'annonce reste après un désabonnement ou un déblocage. Si le lien est refait, la nouvelle annonce remplace l'ancienne.
 - **Stories** : celles des comptes publics arrivent dans le salon, avec leurs textes écrits sous la photo. Une tâche planifiée (`api/expiration.js`) les retire après 48 h, à une demi-heure ou trois quarts d'heure près.
 
 Aucune règle ni index Firestore à redéployer.
@@ -53,6 +55,8 @@ puis autorise ce rôle dans Paramètres du serveur > Intégrations.
 - Chaque nouveau commentaire arrive dans un fil ouvert sous la publication. Supprimé du site, il en part.
   Il arrive dans le salon si la publication n'y est pas (trop ancienne) ou si le bot n'a pas les droits sur les fils.
 - Un message tapé directement dans le fil reste sur Discord : pour commenter sur le site, il faut passer par 💬 ou **Répondre**.
+- Le fil « Abonnements et blocages » s'ouvre au premier abonnement ou blocage. Supprimé à la main, il est recréé au suivant.
+  Sans les droits sur les fils, ces annonces ne sont pas envoyées.
 - Les publications d'avant l'arrivée du bot n'y sont pas envoyées.
 - Si le bot est en panne, le site continue de marcher, mais le salon peut prendre du retard. Un ❤️ ou un commentaire remet la publication à jour.
 - `npm test` lance les tests sur l'émulateur Firebase (il faut Java 21 ou plus récent), sans toucher aux vraies données.

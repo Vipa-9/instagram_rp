@@ -1,8 +1,10 @@
 // Le salon Discord : un message par publication publique, tenu à jour, avec ses
-// commentaires dans un fil, et un message par story en cours.
-// discordPosts/{perso}_{publication}, discordComments/{publication}_{commentaire} et
-// discordStories/{perso}_{story} retiennent quel message correspond ; aucune règle ne les ouvre, donc seul le
-// bot y accède.
+// commentaires dans un fil, un message par story en cours, et un seul fil pour tous
+// les abonnements et blocages.
+// discordPosts/{perso}_{publication}, discordComments/{publication}_{commentaire},
+// discordStories/{perso}_{story}, discordLinks/{action}_{perso}_{perso} et
+// discordThreads/abonnements retiennent quel message correspond ; aucune règle ne les
+// ouvre, donc seul le bot y accède.
 import { createHash } from 'node:crypto'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { BOT_URL, SITE_URL, postUrl } from './config.js'
@@ -110,11 +112,11 @@ async function removeMessage(ref, { channelId, messageId }) {
 
 // Un fil ouvert sous un message porte le même identifiant que lui.
 // Renvoie null si le bot n'a pas le droit d'en ouvrir.
-async function openThread(ref, { channelId, messageId, hasThread }, author) {
+async function openThread(ref, { channelId, messageId, hasThread }, name, minutes = 1440) {
   if (hasThread) return messageId
   try {
     await api('POST', `/channels/${channelId}/messages/${messageId}/threads`, {
-      name: `💬 Commentaires · ${author.username}`, auto_archive_duration: 1440,
+      name, auto_archive_duration: minutes,
     })
   } catch (error) {
     if (error.code !== THREAD_EXISTS) {
@@ -232,7 +234,7 @@ export async function syncComment(cid, pid, id) {
       ...(target && { message_reference: { message_id: target, fail_if_not_exists: false } }),
     }, () => readComment(cid, pid, id), channelId)
   }
-  const thread = posted && await openThread(post.ref, posted, found.author)
+  const thread = posted && await openThread(post.ref, posted, `💬 Commentaires · ${found.author.username}`)
   if (thread) {
     try {
       return await send(thread)
@@ -290,6 +292,71 @@ export async function syncStory(cid, id) {
 export async function expireStories() {
   const old = await db.collection('discordStories').where('expiresAt', '<=', Timestamp.now()).get()
   for (const d of old.docs) await quietly(d.data().messageId ? removeMessage(d.ref, d.data()) : d.ref.delete())
+}
+
+// ---------- Abonnements et blocages ----------
+
+const LINKS = {
+  abonnement: { list: 'following', says: 's\'est abonné(e) à', color: 0x0095f6 },
+  blocage: { list: 'blocked', says: 'a bloqué', color: 0xed4956 },
+}
+
+function linkMessage(action, { from, to }) {
+  const { says, color } = LINKS[action]
+  return card([withAvatar(from, `${named(from)} ${says} ${named(to)}`)], color)
+}
+
+// Une demande à un compte privé ne compte qu'une fois acceptée.
+async function readLink(action, cid, tid) {
+  const [link, from, to] = await db.getAll(
+    db.doc(`characters/${cid}/${LINKS[action].list}/${tid}`), characterRef(cid), characterRef(tid),
+  )
+  if (!link.exists || !from.exists || !to.exists || link.data().status === 'pending') return null
+  return { createdAt: link.data().createdAt, from: { id: cid, ...from.data() }, to: { id: tid, ...to.data() } }
+}
+
+const linksThreadDoc = () => db.doc('discordThreads/abonnements')
+
+// Le fil commun, ouvert sous un message du salon au premier abonnement ou blocage.
+async function linksThread() {
+  const ref = linksThreadDoc()
+  for (let i = 0; i < 20; i++) {
+    const { known, busy } = await readKnown(ref)
+    if (busy) await new Promise((done) => setTimeout(done, 500)) // un autre appel est en train de le créer
+    else if (known?.channelId === process.env.DISCORD_CHANNEL_ID) {
+      const thread = await openThread(ref, known, '👥 Abonnements et blocages', 10080)
+      if (!thread) await removeMessage(ref, known) // droits manquants : ne pas laisser un message sans fil
+      return thread
+    } else {
+      if (known) await ref.delete() // le salon a changé
+      await sendOnce(ref, {}, card([text('**Abonnements et blocages**\nQui suit qui et qui a bloqué qui, dans le fil ci-dessous.')], 0x0095f6), async () => true)
+    }
+  }
+  return null
+}
+
+// Annonce que `cid` suit ou bloque `tid`. L'annonce reste si le lien est défait ; s'il
+// est refait, la nouvelle remplace l'ancienne, pour que des clics répétés n'encombrent pas.
+export async function syncLink(action, cid, tid) {
+  const found = await readLink(action, cid, tid)
+  if (!found || !isRecent(found)) return
+  const at = found.createdAt.toMillis()
+  const ref = db.doc(`discordLinks/${action}_${cid}_${tid}`)
+  const { known, busy } = await readKnown(ref)
+  if (busy || known?.at === at) return
+  if (known) await removeMessage(ref, known)
+  const stillThere = async () => (await readLink(action, cid, tid))?.createdAt.toMillis() === at
+  const send = async () => {
+    const thread = await linksThread()
+    if (thread) await sendOnce(ref, { at }, linkMessage(action, found), stillThere, thread)
+  }
+  try {
+    await send()
+  } catch (error) {
+    if (error.status !== 404) throw error
+    await linksThreadDoc().delete() // fil supprimé à la main : on en rouvre un
+    await send()
+  }
 }
 
 // Après un changement de profil. Compte privé ou supprimé : tous ses messages

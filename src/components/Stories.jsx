@@ -11,7 +11,7 @@ import { Avatar, Name, RichText, Spinner } from './ui'
 const DURATION = 6000
 
 export function StoryTray({ openStories }) {
-  const { me, following, byId } = useSession()
+  const { me, following, byId, isHidden } = useSession()
   const [groups, setGroups] = useState([])
   const [, refresh] = useState(0)
 
@@ -39,14 +39,15 @@ export function StoryTray({ openStories }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  if (!groups.length) return null
+  const shown = groups.filter((g) => !isHidden(g.cid))
+  if (!shown.length) return null
   return (
     <div className="tray">
-      {groups.map((group, i) => {
+      {shown.map((group, i) => {
         const character = byId.get(group.cid)
         if (!character) return null
         return (
-          <button type="button" key={group.cid} onClick={() => openStories(groups, i)}>
+          <button type="button" key={group.cid} onClick={() => openStories(shown, i)}>
             <Avatar character={character} size={62} ring={hasUnseen(group.stories) ? 'new' : 'seen'} />
             <span>{group.cid === me?.id ? 'Ta story' : character.username}</span>
           </button>

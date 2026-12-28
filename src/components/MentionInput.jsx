@@ -5,14 +5,14 @@ import { Avatar } from './ui'
 
 // Champ de texte avec suggestions de personnages après un @.
 export function MentionInput({ ref, value, onChange, multiline = false, label, ...props }) {
-  const { characters } = useSession()
+  const { characters, isHidden } = useSession()
   const input = useRef(null)
   const [mention, setMention] = useState(null) // { start, search }
   const [selected, setSelected] = useState(0)
 
   const needle = mention && fold(mention.search)
   const matches = mention
-    ? characters.filter((c) => fold(c.username).includes(needle) || fold(c.displayName).includes(needle)).slice(0, 5)
+    ? characters.filter((c) => !isHidden(c.id) && (fold(c.username).includes(needle) || fold(c.displayName).includes(needle))).slice(0, 5)
     : []
 
   const detect = ({ value: typed, selectionStart }) => {

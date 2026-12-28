@@ -24,7 +24,7 @@ export function Home({ openStories }) {
 }
 
 function Feed({ followedOnly }) {
-  const { me, following, byId } = useSession()
+  const { me, following, byId, isHidden } = useSession()
   const { posts, done, error, load, patch } = useFeed(() => {
     const visible = [...(following || [])].filter(([, status]) => status === 'accepted').map(([id]) => byId.get(id)).filter(Boolean)
     if (me) visible.push(me)
@@ -34,12 +34,13 @@ function Feed({ followedOnly }) {
       : [publicSource(), ...hidden]
   })
   usePostChanges(patch)
+  const shown = posts.filter((p) => !isHidden(p.authorId))
   return (
     <>
-      {posts.map((post) => <PostCard key={post.id} post={post} />)}
+      {shown.map((post) => <PostCard key={post.id} post={post} />)}
       {!done && <LoadMore key={posts.length} load={load} />}
       {error && <Empty title="Le fil n'a pas pu se charger">{error.message}</Empty>}
-      {done && !error && posts.length === 0 && (
+      {done && !error && shown.length === 0 && (
         <Empty title="Rien à voir pour l'instant">
           {followedOnly ? 'Abonne-toi à des comptes depuis Explorer.' : 'Les publications des comptes publics apparaîtront ici.'}
         </Empty>

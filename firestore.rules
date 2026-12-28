@@ -5,7 +5,7 @@ rules_version = '2';
 //   owners/{cid}         quel joueur possède quel perso (jamais public)
 //   usernames/{clé}      réserve un pseudo unique, sans majuscules ni accents
 //   characters/{cid}     profil public d'un perso
-//     followers, following, posts (+ comments), stories, storyMedia, notifications
+//     followers, following, blocked, blockedBy, posts (+ comments), stories, storyMedia, notifications
 //
 // Créer un compte Firebase ne donne aucun droit : il faut un document
 // players/{uid}, que seul un admin peut écrire.
@@ -62,13 +62,21 @@ service cloud.firestore {
     function canSeePosts(cid) {
       return isPlayer() || canView(cid);
     }
+    // Un blocage coupe les échanges dans les deux sens.
+    function blockDoc(cid, tid) {
+      return /databases/$(db)/documents/characters/$(cid)/blocked/$(tid);
+    }
+    function isBlocked(a, b) {
+      return exists(blockDoc(a, b)) || exists(blockDoc(b, a));
+    }
     // Aimer et commenter : c'est le perso qui agit qui doit être abonné et
     // accepté, même s'il appartient à l'admin ou au même joueur.
     function canInteract(cid, actor) {
       return owns(actor)
-        && (get(characterDoc(cid)).data.private == false
-          || actor == cid
-          || (exists(followerDoc(cid, actor)) && get(followerDoc(cid, actor)).data.status == 'accepted'));
+        && (actor == cid
+          || (!isBlocked(cid, actor)
+            && (get(characterDoc(cid)).data.private == false
+              || get(followerDoc(cid, actor)).data.status == 'accepted')));
     }
     function visibilityOf(cid) {
       return getAfter(characterDoc(cid)).data.private ? 'private' : 'public';
@@ -184,7 +192,7 @@ service cloud.firestore {
       match /followers/{fid} {
         allow read: if owns(cid) || owns(fid)
           || (resource.data.status == 'accepted' && canView(cid));
-        allow create: if owns(fid) && fid != cid
+        allow create: if owns(fid) && fid != cid && !isBlocked(cid, fid)
           && request.resource.data.keys().hasOnly(['status', 'createdAt'])
           && request.resource.data.status
              == (get(characterDoc(cid)).data.private ? 'pending' : 'accepted');
@@ -201,6 +209,28 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['status', 'createdAt'])
           && request.resource.data.status == getAfter(followerDoc(tid, cid)).data.status;
         allow delete: if (owns(cid) || owns(tid)) && !existsAfter(followerDoc(tid, cid));
+      }
+
+      // ---------- Blocages ----------
+      // Bloquer retire, dans le même lot, les abonnements des deux côtés.
+      match /blocked/{tid} {
+        allow read: if owns(cid);
+        allow create: if owns(cid) && tid != cid && exists(characterDoc(tid))
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time
+          && existsAfter(/databases/$(db)/documents/characters/$(tid)/blockedBy/$(cid))
+          && !existsAfter(followerDoc(cid, tid)) && !existsAfter(followerDoc(tid, cid));
+        allow delete: if owns(cid)
+          && !existsAfter(/databases/$(db)/documents/characters/$(tid)/blockedBy/$(cid));
+      }
+
+      // Miroir de blocked, vu depuis le perso bloqué (ici cid = bloqué, fid = bloqueur)
+      match /blockedBy/{fid} {
+        allow read: if owns(cid);
+        allow create: if owns(fid)
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && existsAfter(blockDoc(fid, cid));
+        allow delete: if owns(fid) && !existsAfter(blockDoc(fid, cid));
       }
 
       // ---------- Publications ----------
@@ -234,10 +264,11 @@ service cloud.firestore {
           && request.resource.data.likes == []
           && request.resource.data.commentCount == 0
           && request.resource.data.createdAt == request.time;
+        // changed() d'abord : une règle n'a droit qu'à 10 lectures de documents.
         allow update: if
-          (owns(cid) && changed().hasOnly(['caption'])
+          (changed().hasOnly(['caption']) && owns(cid)
             && request.resource.data.caption is string && request.resource.data.caption.size() <= 2200)
-          || (owns(cid) && changed().hasOnly(['visibility'])
+          || (changed().hasOnly(['visibility']) && owns(cid)
             && request.resource.data.visibility == visibilityOf(cid))
           || isLikeToggle(cid)
           // Le commentaire du même lot est contrôlé par ses propres règles.
@@ -302,7 +333,7 @@ service cloud.firestore {
         allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'read', 'createdAt'])
           && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'follow', 'accept']
           && request.resource.data.from != cid
-          && owns(request.resource.data.from)
+          && owns(request.resource.data.from) && !isBlocked(cid, request.resource.data.from)
           && request.resource.data.read == false
           && request.resource.data.createdAt == request.time;
         allow update: if owns(cid) && changed().hasOnly(['read']);

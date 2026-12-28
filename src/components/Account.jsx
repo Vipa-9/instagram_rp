@@ -5,6 +5,8 @@ import { signIn } from '../data'
 import { getLinkCode, hasBot, unlinkDiscord } from '../discord'
 import { go } from '../router'
 import { useSession } from '../session-context'
+import { UnblockButton } from './Profile'
+import { CharacterRow } from './ui'
 
 const field = (form, name) => new FormData(form).get(name)
 
@@ -68,6 +70,18 @@ function DiscordLink() {
   )
 }
 
+function BlockedAccounts() {
+  const { me, blocked, byId } = useSession()
+  const list = [...blocked].map((id) => byId.get(id)).filter(Boolean)
+  if (!list.length) return null
+  return (
+    <div className="list">
+      <h2 className="section">Comptes bloqués par @{me.username}</h2>
+      {list.map((c) => <CharacterRow key={c.id} character={c}><UnblockButton character={c} /></CharacterRow>)}
+    </div>
+  )
+}
+
 export function AccountPage() {
   const { user, player, attempt, logout } = useSession()
   const [busy, setBusy] = useState(false)
@@ -88,6 +102,7 @@ export function AccountPage() {
       <h1 className="page-title">Mon compte joueur</h1>
       <p>{player ? <>Connecté(e) en tant que <strong>{player.login}</strong>.</> : 'Ce compte n\'a plus accès au site. Si l\'admin vient de réinitialiser ton mot de passe, déconnecte-toi puis reconnecte-toi avec le nouveau.'}</p>
       {hasBot && player && <DiscordLink />}
+      <BlockedAccounts />
       <form className="form" onSubmit={change}>
         <h2 className="section">Changer de mot de passe</h2>
         <input name="current" type="password" required placeholder="Mot de passe actuel" aria-label="Mot de passe actuel" autoComplete="current-password" />
