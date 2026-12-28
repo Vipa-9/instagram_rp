@@ -29,7 +29,7 @@ export function App() {
   const pages = {
     accueil: () => <Home key={key} openStories={openStories} />,
     explorer: () => <Explore key={key} />,
-    activite: () => <ActivityPage key={key} />,
+    activite: () => <ActivityPage key={key} openStories={openStories} />,
     connexion: () => <LoginPage />,
     compte: () => <AccountPage />,
     admin: () => <AdminPage />,

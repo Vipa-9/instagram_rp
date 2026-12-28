@@ -380,7 +380,9 @@ export async function createStory(me, photo, design, characters) {
     highlight: '', createdAt: serverTimestamp(), expiresAt,
   })
   await batch.commit()
-  notifyMentions('storyMention', design.layers.map((l) => l.text).join('\n'), me, characters, me.id, null)
+  const author = design.post?.authorId
+  if (author) notify(author, me.id, 'storyShare', design.post, ref.id)
+  notifyMentions('storyMention', design.layers.map((l) => l.text).join('\n'), me, characters, me.id, null, [author])
   tellStory(me.id, ref.id)
 }
 
@@ -415,6 +417,14 @@ export async function getLiveStories(privateIds) {
     groups.get(story.authorId).set(story.id, story)
   })
   return new Map([...groups].map(([cid, stories]) => [cid, [...stories.values()]]))
+}
+
+// Une story encore visible (en cours ou à la une), sinon null.
+export async function getStory(cid, id) {
+  const snap = await getDoc(subDoc(cid, 'stories', id)).catch(() => null)
+  if (!snap?.exists()) return null
+  const story = { id: snap.id, ...snap.data() }
+  return story.highlight || story.expiresAt.toMillis() > Date.now() ? story : null
 }
 
 export async function getHighlights(cid) {
@@ -491,11 +501,11 @@ export function createFeed(sources, pageSize = 8) {
 // ---------- Notifications ----------
 
 // Un identifiant fixe pour « j'aime » et abonnements évite les doublons.
-function notify(to, from, type, post = null) {
+function notify(to, from, type, post = null, storyId = null) {
   if (!to || to === from) return
   const data = {
     type, from, postAuthor: post?.authorId ?? null, postId: post?.id ?? null,
-    read: false, createdAt: serverTimestamp(),
+    read: false, createdAt: serverTimestamp(), ...(storyId && { storyId }),
   }
   const once = { like: `like_${from}_${post?.id}`, follow: `follow_${from}`, accept: `accept_${from}` }[type]
   const write = once ? setDoc(subDoc(to, 'notifications', once), data) : addDoc(sub(to, 'notifications'), data)

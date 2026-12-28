@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { onSnapshot } from 'firebase/firestore'
-import { acceptFollower, markRead, notificationsQuery, removeFollow, requestsQuery, rows } from '../data'
+import { acceptFollower, getStory, markRead, notificationsQuery, removeFollow, requestsQuery, rows } from '../data'
 import { ago } from '../format'
 import { go } from '../router'
 import { useSession } from '../session-context'
@@ -13,12 +13,13 @@ const TEXTS = {
   mention: 't\'a mentionné(e).',
   commentMention: 't\'a mentionné(e) en commentaire.',
   storyMention: 't\'a mentionné(e) dans sa story.',
+  storyShare: 'a partagé ta publication dans sa story.',
   follow: 's\'est abonné(e) à ton compte.',
   accept: 'a accepté ta demande.',
 }
 
-export function ActivityPage() {
-  const { me, byId, isHidden, attempt } = useSession()
+export function ActivityPage({ openStories }) {
+  const { me, byId, isHidden, attempt, say } = useSession()
   const [items, setItems] = useState(null)
   const [requests, setRequests] = useState([])
   const cid = me?.id
@@ -39,6 +40,15 @@ export function ActivityPage() {
     return () => stops.forEach((stop) => stop())
   }, [cid])
 
+  const open = async (n) => {
+    if (n.storyId) {
+      const story = await getStory(n.from, n.storyId)
+      if (story) return openStories([{ cid: n.from, stories: [story] }], 0)
+      say('Cette story n\'est pas disponible.')
+    }
+    go(n.postId ? `p/${n.postAuthor}/${n.postId}` : `u/${byId.get(n.from).username}`)
+  }
+
   if (!me) return <Empty title="Activité">Choisis d'abord un personnage.</Empty>
   const shown = items?.filter((n) => byId.has(n.from) && !isHidden(n.from))
   const pending = requests.filter((r) => byId.has(r.id))
@@ -58,7 +68,7 @@ export function ActivityPage() {
         <div key={n.id} className={n.fresh ? 'fresh' : ''}>
           <CharacterRow
             character={byId.get(n.from)} detail={`${TEXTS[n.type]} ${ago(n.createdAt)}`}
-            onClick={() => go(n.postId ? `p/${n.postAuthor}/${n.postId}` : `u/${byId.get(n.from).username}`)}
+            onClick={() => open(n)}
           />
         </div>
       ))}
