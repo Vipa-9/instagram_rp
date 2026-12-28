@@ -9,6 +9,9 @@ import sharp from 'sharp'
 
 const GUILD = 'g1'
 const messages = new Map()
+const where = new Map() // message -> salon ou fil
+const threads = new Set()
+let noThreads = false
 const calls = []
 const uploads = []
 let answers = []
@@ -30,8 +33,22 @@ const server = createServer(async (req, res) => {
     answers.push(body.content)
     return send(200, {})
   }
+  if (url.endsWith('/threads')) {
+    const source = url.split('/').at(-2)
+    if (noThreads) return send(403, { code: 50013 })
+    if (threads.has(source)) return send(400, { code: 160004 })
+    threads.add(source)
+    return send(201, { id: source })
+  }
+  const place = url.split('/')[2]
+  if (/^\/channels\/\w+$/.test(url)) {
+    if (!threads.has(place)) return send(404, { code: 10003 })
+    if (method === 'DELETE') { threads.delete(place); for (const [m, c] of where) if (c === place) messages.delete(m) }
+    return send(200, {})
+  }
+  if (place !== 'c1' && !threads.has(place)) return send(404, { code: 10003 })
   const id = /messages\/(\w+)$/.exec(url)?.[1]
-  if (method === 'POST') { const mid = `m${nextId++}`; messages.set(mid, body); return send(200, { id: mid }) }
+  if (method === 'POST') { const mid = `m${nextId++}`; messages.set(mid, body); where.set(mid, place); return send(200, { id: mid }) }
   if (!messages.has(id)) return send(404, { code: 10008 })
   if (method === 'DELETE') { messages.delete(id); return send(204) }
   messages.set(id, body)
@@ -120,7 +137,7 @@ before(async () => {
 })
 beforeEach(async () => {
   for (const name of await db.listCollections()) await db.recursiveDelete(name)
-  messages.clear(); calls.length = 0; uploads.length = 0; answers = []; early404 = 0
+  messages.clear(); where.clear(); threads.clear(); noThreads = false; calls.length = 0; uploads.length = 0; answers = []; early404 = 0
   ana = await addCharacter('ana_b', uidAna)
   bob = await addCharacter('bob', uidBob)
   await db.doc(`players/${uidAna}`).set({ login: 'ana', admin: false, active: ana, discordId: 'dA' })
@@ -181,7 +198,7 @@ test('commentaire : fenêtre, puis affichage dans le salon', async () => {
   assert.match(shown(), /Trop bien/)
 })
 
-test('commentaire du site : un message en réponse, une seule fois, puis retiré', async () => {
+test('commentaire du site : dans le fil, une seule fois, puis retiré', async () => {
   const { c, p, ref } = await publish('dA')
   const comment = ref.collection('comments').doc()
   await comment.set({ authorId: bob, text: 'Depuis le site', parentId: null, likes: [], createdAt: new Date() })
@@ -191,7 +208,8 @@ test('commentaire du site : un message en réponse, une seule fois, puis retiré
   await new Promise((done) => setTimeout(done, 400))
   assert.equal(messages.size, 2)
   const [first, second] = [...messages.keys()]
-  assert.equal(messages.get(second).message_reference.message_id, first)
+  assert.equal(where.get(second), first) // un fil porte l'identifiant de son message
+  assert.equal(messages.get(second).message_reference, undefined)
 
   // Répondre depuis Discord : rangé sous le commentaire, et prévenu.
   const button = `reply:${c}:${p}:${comment.id}`
@@ -210,7 +228,34 @@ test('commentaire du site : un message en réponse, une seule fois, puis retiré
   // Le compte devient privé : la publication et les commentaires partent.
   await db.doc(`characters/${ana}`).update({ private: true })
   await fromSite('ana', { action: 'perso', cid: ana })
-  await wait('salon vide', () => messages.size === 0)
+  await wait('salon vide', () => messages.size === 0 && threads.size === 0)
+})
+
+test('commentaires simultanés : un seul fil ; sans droits, dans le salon', async () => {
+  const { c, p, ref } = await publish('dA')
+  const [first] = messages.keys()
+  const add = async (text) => {
+    const comment = ref.collection('comments').doc()
+    await comment.set({ authorId: bob, text, parentId: null, likes: [], createdAt: new Date() })
+    await fromSite('bob', { action: 'commentaire', cid: c, pid: p, id: comment.id })
+  }
+  await Promise.all(['un', 'deux', 'trois'].map(add))
+  await wait('commentaires', () => messages.size === 4)
+  assert.equal(threads.size, 1)
+  assert.equal([...where.values()].filter((place) => place === first).length, 3)
+  threads.clear() // fil supprimé par un modérateur
+  await add('quatre')
+  await wait('repli', () => messages.size === 5)
+  assert.equal([...where.values()].at(-1), 'c1')
+
+  noThreads = true
+  const other = await publish('dA')
+  const comment = other.ref.collection('comments').doc()
+  await comment.set({ authorId: bob, text: 'cinq', parentId: null, likes: [], createdAt: new Date() })
+  await fromSite('bob', { action: 'commentaire', cid: other.c, pid: other.p, id: comment.id })
+  await wait('salon', () => shown().includes('cinq'))
+  assert.equal([...where.values()].at(-1), 'c1')
+  assert.ok([...messages.values()].at(-1).message_reference)
 })
 
 test('commentaire : ancienne publication acceptée, compte privé jamais', async () => {

@@ -1,5 +1,5 @@
-// Le salon Discord : un message par publication publique, tenu à jour, et un
-// message en réponse par commentaire, et un par story en cours.
+// Le salon Discord : un message par publication publique, tenu à jour, avec ses
+// commentaires dans un fil, et un message par story en cours.
 // discordPosts/{perso}_{publication}, discordComments/{publication}_{commentaire} et
 // discordStories/{perso}_{story} retiennent quel message correspond ; aucune règle ne les ouvre, donc seul le
 // bot y accède.
@@ -13,6 +13,9 @@ import { photoUrl } from './photos.js'
 
 const COMPONENTS_V2 = 1 << 15
 const MINUTE = 60_000
+// Codes d'erreur de Discord.
+const THREAD_ARCHIVED = 50083
+const THREAD_EXISTS = 160004
 
 // Neutralise la mise en forme Discord, sauf dans les adresses pour ne pas les casser.
 export function escape(text) {
@@ -94,10 +97,40 @@ async function readPublic(cid, pid) {
 }
 
 async function removeMessage(ref, { channelId, messageId }) {
-  await api('DELETE', `/channels/${channelId}/messages/${messageId}`).catch((error) => {
+  const remove = () => api('DELETE', `/channels/${channelId}/messages/${messageId}`)
+  await remove().catch(async (error) => {
+    if (error.code !== THREAD_ARCHIVED) throw error
+    await api('PATCH', `/channels/${channelId}`, { archived: false })
+    await remove()
+  }).catch((error) => {
     if (error.status !== 404) throw error
   })
   await ref.delete()
+}
+
+// Un fil ouvert sous un message porte le même identifiant que lui.
+// Renvoie null si le bot n'a pas le droit d'en ouvrir.
+async function openThread(ref, { channelId, messageId, hasThread }, author) {
+  if (hasThread) return messageId
+  try {
+    await api('POST', `/channels/${channelId}/messages/${messageId}/threads`, {
+      name: `💬 Commentaires · ${author.username}`, auto_archive_duration: 1440,
+    })
+  } catch (error) {
+    if (error.code !== THREAD_EXISTS) {
+      console.error('[fil]', error)
+      return null
+    }
+  }
+  await ref.update({ hasThread: true }).catch(() => {}) // publication retirée entre-temps
+  return messageId
+}
+
+// Sans le droit « Gérer les fils », le bot peut seulement archiver le sien.
+async function removeThread({ messageId }) {
+  await api('DELETE', `/channels/${messageId}`).catch((error) => {
+    if (error.status !== 404) return api('PATCH', `/channels/${messageId}`, { archived: true })
+  }).catch((error) => console.error('[fil]', error))
 }
 
 // Le message déjà envoyé, ou null. `busy` : un autre appel est en train de l'envoyer.
@@ -111,7 +144,7 @@ async function readKnown(ref) {
 
 // Envoie un message une seule fois, puis le retire si son contenu a disparu ou est
 // devenu privé entre-temps.
-async function sendOnce(ref, fields, body, stillVisible) {
+async function sendOnce(ref, fields, body, stillVisible, channelId = process.env.DISCORD_CHANNEL_ID) {
   // Réservation : deux appels simultanés ne publient pas deux fois.
   const mine = await db.runTransaction(async (t) => {
     if ((await t.get(ref)).exists) return false
@@ -119,7 +152,8 @@ async function sendOnce(ref, fields, body, stillVisible) {
     return true
   })
   if (!mine) return
-  const channelId = process.env.DISCORD_CHANNEL_ID
+  // La réservation a pu attendre : le contenu est-il toujours là, et public ?
+  if (!(await stillVisible())) return ref.delete()
   let sent
   try {
     sent = await api('POST', `/channels/${channelId}/messages`, body)
@@ -151,7 +185,10 @@ export async function syncPost(cid, pid, isNew = false) {
   const [{ known, busy }, found] = await Promise.all([readKnown(ref), readPublic(cid, pid)])
   if (!found) {
     await removeComments(cid, pid)
-    if (known) await removeMessage(ref, known)
+    if (known) {
+      await removeThread(known)
+      await removeMessage(ref, known)
+    }
     return
   }
   if (busy) return
@@ -174,8 +211,9 @@ async function readComment(cid, pid, id) {
   return writer.exists ? { ...found, comment: { id, ...snap.data() }, writer: { id: writer.id, ...writer.data() } } : null
 }
 
-// Un nouveau commentaire arrive comme un message, en réponse à la publication ou au
-// commentaire d'origine ; supprimé du site, il quitte le salon.
+// Un nouveau commentaire arrive dans le fil de sa publication ; supprimé du site, il
+// en part. Sans fil possible (publication absente du salon, droits manquants), il
+// arrive dans le salon.
 export async function syncComment(cid, pid, id) {
   const ref = commentDoc(pid, id)
   const [{ known, busy }, found] = await Promise.all([readKnown(ref), readComment(cid, pid, id)])
@@ -185,11 +223,25 @@ export async function syncComment(cid, pid, id) {
   const [post, parent] = await Promise.all([
     postDoc(cid, pid).get(), parentId ? commentDoc(pid, parentId).get() : null,
   ])
-  const target = parent?.data()?.messageId ?? post.data()?.messageId
-  await sendOnce(ref, { cid, pid }, {
-    ...commentMessage(found),
-    ...(target && { message_reference: { message_id: target, fail_if_not_exists: false } }),
-  }, () => readComment(cid, pid, id))
+  const posted = post.data()?.messageId ? post.data() : null
+  // Discord n'accepte une réponse qu'à un message du même salon ou du même fil.
+  const send = (channelId) => {
+    const target = [parent?.data(), posted].find((m) => m?.messageId && m.channelId === channelId)?.messageId
+    return sendOnce(ref, { cid, pid }, {
+      ...commentMessage(found),
+      ...(target && { message_reference: { message_id: target, fail_if_not_exists: false } }),
+    }, () => readComment(cid, pid, id), channelId)
+  }
+  const thread = posted && await openThread(post.ref, posted, found.author)
+  if (thread) {
+    try {
+      return await send(thread)
+    } catch (error) {
+      if (error.status !== 403 && error.status !== 404) throw error
+      console.error('[fil]', error) // fil supprimé à la main, ou droit d'y écrire manquant
+    }
+  }
+  await send(process.env.DISCORD_CHANNEL_ID)
 }
 
 // ---------- Stories ----------
