@@ -151,7 +151,7 @@ async function syncVisibility(cid, isPrivate) {
 export async function deleteCharacter(character) {
   const cid = character.id
   for (const post of (await getDocs(sub(cid, 'posts'))).docs) await erasePost({ id: post.id, ...post.data() })
-  for (const name of ['stories', 'storyMedia', 'storyViews', 'notifications']) {
+  for (const name of ['stories', 'storyMedia', 'storyViews', 'storyLikes', 'notifications']) {
     await inBatches((await getDocs(sub(cid, name))).docs, (batch, d) => batch.delete(d.ref))
   }
   for (const d of (await getDocs(sub(cid, 'followers'))).docs) await removeFollow(d.id, cid)
@@ -394,7 +394,9 @@ export async function setHighlight(story, title) {
 }
 
 export async function deleteStory(story) {
+  const likes = await getDocs(storyLikesQuery(story))
   const batch = writeBatch(db)
+  likes.docs.forEach((d) => batch.delete(d.ref))
   batch.delete(subDoc(story.authorId, 'storyMedia', story.id))
   batch.delete(subDoc(story.authorId, 'storyViews', story.id))
   batch.delete(subDoc(story.authorId, 'stories', story.id))
@@ -428,6 +430,18 @@ export const addView = (story, me) =>
 export async function getViewers(story) {
   const snap = await getDoc(subDoc(story.authorId, 'storyViews', story.id))
   return snap.exists() ? [...snap.data().viewers].reverse() : []
+}
+
+const storyLikesQuery = (story) => query(sub(story.authorId, 'storyLikes'), where('story', '==', story.id))
+const storyLikeRef = (story, me) => subDoc(story.authorId, 'storyLikes', `${story.id}_${me.id}`)
+
+export const getStoryLikers = async (story) => (await getDocs(storyLikesQuery(story))).docs.map((d) => d.data().from)
+export const hasLikedStory = async (story, me) => (await getDoc(storyLikeRef(story, me))).exists()
+
+export async function toggleStoryLike(story, me, liked) {
+  if (liked) return deleteDoc(storyLikeRef(story, me))
+  await setDoc(storyLikeRef(story, me), { story: story.id, from: me.id, createdAt: serverTimestamp() })
+  notify(story.authorId, me.id, 'storyLike', null, story.id)
 }
 
 // Une story encore visible (en cours ou à la une), sinon null.
@@ -518,7 +532,9 @@ function notify(to, from, type, post = null, storyId = null) {
     type, from, postAuthor: post?.authorId ?? null, postId: post?.id ?? null,
     read: false, createdAt: serverTimestamp(), ...(storyId && { storyId }),
   }
-  const once = { like: `like_${from}_${post?.id}`, follow: `follow_${from}`, accept: `accept_${from}` }[type]
+  const once = {
+    like: `like_${from}_${post?.id}`, storyLike: `storyLike_${from}_${storyId}`, follow: `follow_${from}`, accept: `accept_${from}`,
+  }[type]
   const write = once ? setDoc(subDoc(to, 'notifications', once), data) : addDoc(sub(to, 'notifications'), data)
   write.catch(() => {}) // déjà envoyée, ou destinataire supprimé : sans gravité
 }

@@ -14,6 +14,7 @@ const TEXTS = {
   commentMention: 't\'a mentionné(e) en commentaire.',
   storyMention: 't\'a mentionné(e) dans sa story.',
   storyShare: 'a partagé ta publication dans sa story.',
+  storyLike: 'a aimé ta story.',
   follow: 's\'est abonné(e) à ton compte.',
   accept: 'a accepté ta demande.',
 }
@@ -42,8 +43,9 @@ export function ActivityPage({ openStories }) {
 
   const open = async (n) => {
     if (n.storyId) {
-      const story = await getStory(n.from, n.storyId)
-      if (story) return openStories([{ cid: n.from, stories: [story] }], 0)
+      const author = n.type === 'storyLike' ? cid : n.from
+      const story = await getStory(author, n.storyId)
+      if (story) return openStories([{ cid: author, stories: [story] }], 0)
       say('Cette story n\'est pas disponible.')
     }
     go(n.postId ? `p/${n.postAuthor}/${n.postId}` : `u/${byId.get(n.from).username}`)
