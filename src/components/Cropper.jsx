@@ -1,14 +1,19 @@
 import { useEffect, useRef } from 'react'
-import { maxZoom, pan, placement, zoomTo } from '../crop'
+import { fillZoom, maxZoom, pan, placement, zoomTo } from '../crop'
 
 // Cadre interactif : glisser pour déplacer, molette ou pincement pour zoomer.
-export function Cropper({ photo, ratio, view, onChange }) {
+// `round` : photo de profil, qui remplit toujours le cadre.
+export function Cropper({ photo, ratio, view, onChange, round = false }) {
+  const min = round ? fillZoom(photo, ratio) : 1
   const frame = useRef(null)
   const pointers = useRef(new Map())
   // Dernière vue connue : plusieurs gestes peuvent arriver entre deux rendus.
   const current = useRef(view)
   useEffect(() => { current.current = view }, [view])
-  const change = (next) => { current.current = next; onChange(next) }
+  const change = (next) => {
+    current.current = next.zoom < min ? zoomTo(next, photo, ratio, min) : next
+    onChange(current.current)
+  }
 
   // Position par rapport au centre du cadre, en fraction de sa hauteur.
   const locate = ({ x, y }) => {
@@ -66,7 +71,7 @@ export function Cropper({ photo, ratio, view, onChange }) {
     <>
       <div className="crop-stage">
         <div
-          ref={frame} className="crop" style={{ '--ratio': ratio }} tabIndex={0} role="group"
+          ref={frame} className={`crop ${round ? 'round' : ''}`} style={{ '--ratio': ratio }} tabIndex={0} role="group"
           aria-label="Cadrage : flèches pour déplacer la photo"
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={keyDown}
         >
@@ -77,8 +82,8 @@ export function Cropper({ photo, ratio, view, onChange }) {
         <span>Zoom</span>
         {/* Échelle logarithmique : même effet au début et à la fin de la course. */}
         <input
-          type="range" min={0} max={1} step={0.005} value={Math.log(view.zoom) / Math.log(max)}
-          onChange={(e) => change(zoomTo(view, photo, ratio, max ** Number(e.target.value)))}
+          type="range" min={0} max={1} step={0.005} value={Math.max(0, Math.log(view.zoom / min) / Math.log(max / min))}
+          onChange={(e) => change(zoomTo(view, photo, ratio, min * (max / min) ** Number(e.target.value)))}
         />
       </label>
     </>

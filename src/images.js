@@ -118,7 +118,7 @@ async function squareDataUrl(file, area, size, maxLength) {
   }
 }
 
-export const makeAvatar = (file) => squareDataUrl(file, null, 200, 25_000)
+export const makeAvatar = (file, crop) => squareDataUrl(file, crop, 200, 25_000)
 export const makeThumb = (file, crop) => squareDataUrl(file, crop, 320, 45_000)
 
 // Envoie la photo réduite à Cloudinary, rangée dans un dossier par personnage.
