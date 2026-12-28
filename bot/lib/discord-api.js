@@ -32,8 +32,10 @@ export async function api(method, path, body, auth = true) {
     }
     if (!response.ok) {
       // Le chemin peut contenir un jeton d'interaction : on ne le journalise pas.
-      const error = new Error(`Discord ${method} ${response.status} : ${(await response.text()).slice(0, 300)}`)
+      const text = await response.text()
+      const error = new Error(`Discord ${method} ${response.status} : ${text.slice(0, 300)}`)
       error.status = response.status
+      error.code = Number(/"code": ?(\d+)/.exec(text)?.[1]) // code propre à Discord
       throw error
     }
     return response.status === 204 ? null : response.json()

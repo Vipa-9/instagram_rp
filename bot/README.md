@@ -15,7 +15,7 @@ Aucune règle ni index Firestore à redéployer.
 1. **Application Discord** : sur https://discord.com/developers/applications, crée une application réservée à ce bot (pas celle de Gazouille).
    - *General Information* : note **Application ID** et **Public Key**.
    - *Bot* : génère le **token**. Il ne se partage jamais.
-   - *OAuth2 > URL Generator* : coche `bot` et `applications.commands`, puis *Voir les salons*, *Envoyer des messages*, *Intégrer des liens* et *Voir les anciens messages*. Ouvre le lien pour inviter le bot.
+   - *OAuth2 > URL Generator* : coche `bot` et `applications.commands`, puis *Voir les salons*, *Envoyer des messages*, *Intégrer des liens*, *Voir les anciens messages*, *Créer des fils publics*, *Envoyer des messages dans les fils* et *Gérer les fils*. Ouvre le lien pour inviter le bot.
 2. **Identifiants Discord** : active le mode développeur, puis clic droit > Copier l'identifiant sur le serveur et sur le salon des publications. Le bot doit pouvoir écrire dans ce salon.
 3. **Clé Firebase** : console Firebase > Paramètres du projet > **Comptes de service** > **Générer une nouvelle clé privée**.
    Ce fichier donne tous les droits sur la base : ne le mets ni sur GitHub ni sur Discord.
@@ -50,7 +50,9 @@ puis autorise ce rôle dans Paramètres du serveur > Intégrations.
 
 ## Bon à savoir
 
-- Chaque nouveau commentaire arrive dans le salon comme un message, en réponse à la publication. Supprimé du site, il quitte le salon.
+- Chaque nouveau commentaire arrive dans un fil ouvert sous la publication. Supprimé du site, il en part.
+  Il arrive dans le salon si la publication n'y est pas (trop ancienne) ou si le bot n'a pas les droits sur les fils.
+- Un message tapé directement dans le fil reste sur Discord : pour commenter sur le site, il faut passer par 💬 ou **Répondre**.
 - Les publications d'avant l'arrivée du bot n'y sont pas envoyées.
 - Si le bot est en panne, le site continue de marcher, mais le salon peut prendre du retard. Un ❤️ ou un commentaire remet la publication à jour.
 - `npm test` lance les tests sur l'émulateur Firebase (il faut Java 21 ou plus récent), sans toucher aux vraies données.
