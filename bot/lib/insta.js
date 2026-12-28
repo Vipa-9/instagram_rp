@@ -143,26 +143,43 @@ const blockRef = (cid, tid) => db.doc(`characters/${cid}/blocked/${tid}`)
 const BLOCKED = 'Impossible : l\'un de vous deux a bloqué l\'autre.'
 
 // Aimer et commenter : compte public, le sien, ou abonnement accepté, et aucun blocage.
-async function readForAction(t, cid, pid, me) {
-  const [post, author, follower, ...blocks] = await t.getAll(
-    postRef(cid, pid), characterRef(cid), db.doc(`characters/${cid}/followers/${me.id}`), blockRef(cid, me.id), blockRef(me.id, cid),
+async function readForAction(t, ref, cid, me, gone = 'Cette publication n\'existe plus.') {
+  const [target, author, follower, ...blocks] = await t.getAll(
+    ref, characterRef(cid), db.doc(`characters/${cid}/followers/${me.id}`), blockRef(cid, me.id), blockRef(me.id, cid),
   )
-  if (!post.exists || !author.exists) throw new UserError('Cette publication n\'existe plus.')
+  if (!target.exists || !author.exists) throw new UserError(gone)
   if (blocks.some((d) => d.exists)) throw new UserError(BLOCKED)
   if (author.data().private && cid !== me.id && follower.data()?.status !== 'accepted') {
     throw new UserError(`Le compte de @${author.data().username} est privé : **@${me.username}** doit d'abord être accepté.`)
   }
-  return post
+  return target
 }
 
 export async function toggleLike(cid, pid, me) {
   const liked = await db.runTransaction(async (t) => {
-    const post = await readForAction(t, cid, pid, me)
+    const post = await readForAction(t, postRef(cid, pid), cid, me)
     const had = post.data().likes.includes(me.id)
     t.update(post.ref, { likes: had ? FieldValue.arrayRemove(me.id) : FieldValue.arrayUnion(me.id), lastLikeBy: me.id })
     return !had
   })
   if (liked) await notify(cid, me.id, 'like', cid, pid)
+  return liked
+}
+
+// Comme sur le site : un document par j'aime, que seul l'auteur de la story peut lister.
+export async function toggleStoryLike(cid, id, me) {
+  if (cid === me.id) throw new UserError('C\'est ta propre story.')
+  const gone = 'Cette story n\'est plus disponible.'
+  const ref = db.doc(`characters/${cid}/storyLikes/${id}_${me.id}`)
+  const liked = await db.runTransaction(async (t) => {
+    const media = await readForAction(t, db.doc(`characters/${cid}/storyMedia/${id}`), cid, me, gone)
+    const had = (await t.get(ref)).exists
+    if (had) t.delete(ref)
+    else if (!media.data().open && media.data().expiresAt.toMillis() <= Date.now()) throw new UserError(gone)
+    else t.set(ref, { story: id, from: me.id, createdAt: now() })
+    return !had
+  })
+  if (liked) await notify(cid, me.id, 'storyLike', null, null, id)
   return liked
 }
 
@@ -174,7 +191,7 @@ export async function addComment(cid, pid, me, text, replyId = null) {
   const comments = postRef(cid, pid).collection('comments')
   const ref = comments.doc()
   const replyTo = await db.runTransaction(async (t) => {
-    const post = await readForAction(t, cid, pid, me)
+    const post = await readForAction(t, postRef(cid, pid), cid, me)
     const target = replyId ? read(await t.get(comments.doc(replyId))) : null
     if (replyId && !target) throw new UserError('Ce commentaire n\'existe plus.')
     if (target && (await t.getAll(blockRef(target.authorId, me.id), blockRef(me.id, target.authorId))).some((d) => d.exists)) {
@@ -224,11 +241,12 @@ export async function whoPlays(name) {
 // ---------- Notifications du site ----------
 
 // Mêmes identifiants fixes que le site, pour éviter les doublons.
-async function notify(to, from, type, postAuthor, postId) {
+async function notify(to, from, type, postAuthor, postId, storyId = null) {
   if (to === from || (await db.getAll(blockRef(to, from), blockRef(from, to))).some((d) => d.exists)) return
   const list = db.collection(`characters/${to}/notifications`)
-  const ref = type === 'like' ? list.doc(`like_${from}_${postId}`) : list.doc()
-  await ref.set({ type, from, postAuthor, postId, read: false, createdAt: now() })
+  const once = { like: `like_${from}_${postId}`, storyLike: `storyLike_${from}_${storyId}` }[type]
+  const ref = once ? list.doc(once) : list.doc()
+  await ref.set({ type, from, postAuthor, postId, read: false, createdAt: now(), ...(storyId && { storyId }) })
     .catch((error) => console.error('[notification]', error))
 }
 

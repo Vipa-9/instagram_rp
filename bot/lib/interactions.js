@@ -1,10 +1,10 @@
 // Le travail derrière chaque commande et chaque bouton, une fois Discord prévenu.
-import { quietly, syncCharacter, syncComment, syncPost } from './channel.js'
+import { quietly, syncCharacter, syncComment, syncPost, syncStory } from './channel.js'
 import { MAX_PHOTOS, UserError, postUrl } from './config.js'
 import { api, sleep } from './discord-api.js'
 import {
   activeCharacter, addComment, checkCaption, createPost, deletePost, findPlayer, listCharacters, parsePostLink,
-  redeemLinkCode, switchCharacter, toggleLike, toggleVerified, whoPlays,
+  redeemLinkCode, switchCharacter, toggleLike, toggleStoryLike, toggleVerified, whoPlays,
 } from './insta.js'
 import { preparePhotos } from './photos.js'
 
@@ -38,7 +38,7 @@ async function answer({ type, application_id: app, token }, content) {
 
 const who = (interaction) => interaction.member.user.id
 
-// Bouton « j'aime », ou fenêtre de commentaire envoyée.
+// Bouton « j'aime » (publication ou story), ou fenêtre de commentaire envoyée.
 async function onPost(interaction) {
   const [action, cid, pid, replyId] = interaction.data.custom_id.split(':')
   const me = await activeCharacter(who(interaction))
@@ -46,6 +46,10 @@ async function onPost(interaction) {
     // Même refusé, on resynchronise : la publication a pu disparaître du site.
     await toggleLike(cid, pid, me).finally(() => quietly(syncPost(cid, pid)))
     return
+  }
+  if (action === 'story') {
+    const liked = await toggleStoryLike(cid, pid, me).finally(() => quietly(syncStory(cid, pid)))
+    return liked ? `❤️ **@${me.username}** aime cette story. Clique encore pour retirer ton j'aime.` : `**@${me.username}** n'aime plus cette story.`
   }
   if (action !== 'comment' && action !== 'reply') return
   const text = interaction.data.components?.[0]?.component?.value ?? ''

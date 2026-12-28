@@ -602,3 +602,44 @@ test('publication partagée en story : photo et lien, retirée avec la publicati
   await share(two.c, two.p)
   assert.equal(story(), undefined)
 })
+
+test('story : j\'aime comme sur le site, sans compteur public', async () => {
+  const id = 'story00000000000001'
+  const expiresAt = new Date(Date.now() + 86_400_000)
+  const media = db.doc(`characters/${ana}/storyMedia/${id}`)
+  await media.set({ photoId: 'photo00000009', text: '', design: '[]', open: false, expiresAt })
+  await db.doc(`characters/${ana}/stories/${id}`).set({ authorId: ana, visibility: 'public', highlight: '', createdAt: new Date(), expiresAt })
+  await fromSite('ana', { action: 'story', cid: ana, id })
+  await wait('story', () => messages.size)
+  const button = `story:${ana}:${id}`
+  assert.ok(shown().includes(`"custom_id":"${button}"`))
+  const before = shown()
+  const like = db.doc(`characters/${ana}/storyLikes/${id}_${bob}`)
+  const press = async (user) => {
+    answers = []
+    await click(user, button)
+    return wait('réponse', () => answers[0])
+  }
+
+  assert.match(await press('dB'), /aime cette story/)
+  const { createdAt, ...data } = (await like.get()).data()
+  assert.ok(createdAt)
+  assert.deepEqual(data, { story: id, from: bob })
+  const told = (await db.doc(`characters/${ana}/notifications/storyLike_${bob}_${id}`).get()).data()
+  assert.equal(told.type, 'storyLike')
+  assert.equal(told.storyId, id)
+  assert.equal(shown(), before)
+  assert.match(await press('dB'), /n'aime plus/)
+  assert.equal((await like.get()).exists, false)
+
+  assert.match(await press('dA'), /propre story/)
+  await db.doc(`characters/${ana}/blocked/${bob}`).set({ createdAt: new Date() })
+  assert.match(await press('dB'), /bloqué/)
+  await db.doc(`characters/${ana}/blocked/${bob}`).delete()
+  await db.doc(`characters/${ana}`).update({ private: true })
+  assert.match(await press('dB'), /privé/)
+  await db.doc(`characters/${ana}`).update({ private: false })
+  await media.update({ expiresAt: new Date(Date.now() - 1000) })
+  assert.match(await press('dB'), /plus disponible/)
+  assert.equal((await db.collection(`characters/${ana}/storyLikes`).get()).size, 0)
+})
