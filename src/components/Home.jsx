@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { followedSources, profileSource, publicSource } from '../data'
+import { followedSources, publicSource } from '../data'
 import { useFeed, usePostChanges } from '../feed'
 import { useSession } from '../session-context'
 import { PostCard } from './Post'
@@ -28,9 +28,10 @@ function Feed({ followedOnly }) {
   const { posts, done, error, load, patch } = useFeed(() => {
     const visible = [...(following || [])].filter(([, status]) => status === 'accepted').map(([id]) => byId.get(id)).filter(Boolean)
     if (me) visible.push(me)
-    const hidden = visible.filter((c) => c.private).map((c) => profileSource(c.id))
+    const ids = (hidden) => visible.filter((c) => c.private === hidden).map((c) => c.id)
+    const hidden = followedSources(ids(true), 'private')
     return followedOnly
-      ? [...followedSources(visible.filter((c) => !c.private).map((c) => c.id)), ...hidden]
+      ? [...followedSources(ids(false), 'public'), ...hidden]
       : [publicSource(), ...hidden]
   })
   usePostChanges(patch)

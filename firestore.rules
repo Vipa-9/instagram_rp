@@ -4,6 +4,7 @@ rules_version = '2';
 //   players/{uid}        compte joueur : login, admin, active (perso incarné)
 //   owners/{cid}         quel joueur possède quel perso (jamais public)
 //   usernames/{clé}      réserve un pseudo unique, sans majuscules ni accents
+//   directory/characters date du dernier changement de chaque perso
 //   characters/{cid}     profil public d'un perso
 //     followers, following, blocked, blockedBy, posts (+ comments), stories, storyMedia, storyViews, storyLikes, notifications
 //
@@ -162,6 +163,13 @@ service cloud.firestore {
       allow delete: if owns(resource.data.cid)
         && (!existsAfter(characterDoc(resource.data.cid))
             || usernameKey(getAfter(characterDoc(resource.data.cid)).data.username) != key);
+    }
+
+    // Date du dernier changement de chaque perso : le site ne relit que ceux qui ont changé.
+    match /directory/characters {
+      allow get: if true;
+      allow create, update: if isPlayer()
+        && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().size() == 1;
     }
 
     // ---------- Personnages ----------
@@ -384,12 +392,15 @@ service cloud.firestore {
       }
     }
 
-    // ---------- Fil commun (tous les comptes publics) ----------
+    // ---------- Fil commun ----------
+    // Comptes publics, et pour un joueur connecté les comptes privés en une seule requête,
+    // au lieu d'une par compte suivi. Une story n'a ici que ses dates et son titre à la une :
+    // sa photo reste dans storyMedia, réservée aux abonnés acceptés.
     match /{path=**}/posts/{pid} {
-      allow read: if resource.data.visibility == 'public';
+      allow read: if resource.data.visibility == 'public' || isPlayer();
     }
     match /{path=**}/stories/{sid} {
-      allow read: if resource.data.visibility == 'public';
+      allow read: if resource.data.visibility == 'public' || isPlayer();
     }
   }
 }

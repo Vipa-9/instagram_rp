@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
+import { watchCharacters } from './characters'
 import { auth, db, wipeOnReload } from './firebase'
-import { blockedByQuery, blockedQuery, followingQuery, rows, setActiveCharacter } from './data'
+import { blockedByQuery, blockedQuery, followingQuery, setActiveCharacter } from './data'
 import { go } from './router'
 import { SessionContext } from './session-context'
 import { fold } from './username'
@@ -34,7 +35,8 @@ export function SessionProvider({ children }) {
   const uid = user?.uid
   const player = useLive(uid && `player/${uid}`, () => doc(db, 'players', uid), (s) => (s?.exists() ? s.data() : null), undefined)
   const isAdmin = player?.admin === true
-  const characters = useLive('characters', () => collection(db, 'characters'), (s) => (s ? rows(s) : []), null)
+  const [characters, setCharacters] = useState(null)
+  useEffect(() => watchCharacters(setCharacters), [])
   const ownedIds = useLive(
     player && `owners/${uid}`,
     () => query(collection(db, 'owners'), where('uid', '==', uid)),

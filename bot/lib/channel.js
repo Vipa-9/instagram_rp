@@ -408,18 +408,14 @@ export async function syncLink(action, cid, tid) {
 // Après un changement de profil. Compte privé ou supprimé : tous ses messages
 // partent. Sinon, on rafraîchit seulement les derniers.
 export async function syncCharacter(cid) {
-  const [author, posts, comments, stories] = await Promise.all([
-    characterRef(cid).get(),
-    db.collection('discordPosts').where('cid', '==', cid).get(),
-    db.collection('discordComments').where('cid', '==', cid).get(),
-    db.collection('discordStories').where('cid', '==', cid).get(),
-  ])
+  const sent = async (name) => (await db.collection(name).where('cid', '==', cid).get()).docs.map((d) => d.data())
+  const [author, posts] = await Promise.all([characterRef(cid).get(), sent('discordPosts')])
   const hidden = !author.exists || author.data().private
-  const recent = posts.docs.map((d) => d.data()).sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
-  const list = hidden ? [...recent, ...comments.docs.map((d) => d.data())] : recent.slice(0, 10)
+  const recent = posts.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
+  const list = hidden ? [...recent, ...await sent('discordComments')] : recent.slice(0, 10)
   for (const pid of new Set(list.map((d) => d.pid))) await quietly(syncPost(cid, pid))
   if (hidden) {
-    for (const d of stories.docs) await quietly(syncStory(cid, d.data().id))
+    for (const { id } of await sent('discordStories')) await quietly(syncStory(cid, id))
     await syncSharing('sharedCid', cid)
   }
 }
