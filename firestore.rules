@@ -330,8 +330,8 @@ service cloud.firestore {
       // ---------- Notifications ----------
       match /notifications/{id} {
         allow read, delete: if owns(cid);
-        allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'read', 'createdAt'])
-          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'follow', 'accept']
+        allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'storyId', 'read', 'createdAt'])
+          && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'storyShare', 'follow', 'accept']
           && request.resource.data.from != cid
           && owns(request.resource.data.from) && !isBlocked(cid, request.resource.data.from)
           && request.resource.data.read == false
