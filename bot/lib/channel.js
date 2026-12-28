@@ -7,7 +7,7 @@
 // ouvre, donc seul le bot y accède.
 import { createHash } from 'node:crypto'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
-import { BOT_URL, SITE_URL, postUrl } from './config.js'
+import { BOT_URL, SITE_URL, isId, postUrl } from './config.js'
 import { api } from './discord-api.js'
 import { db } from './firebase.js'
 import { characterRef, postRef } from './insta.js'
@@ -191,6 +191,7 @@ export async function syncPost(cid, pid, isNew = false) {
   const ref = postDoc(cid, pid)
   const [{ known, busy }, found] = await Promise.all([readKnown(ref), readPublic(cid, pid)])
   if (!found) {
+    await syncSharing('sharedPid', pid)
     await removeComments(cid, pid)
     if (known) {
       await removeThread(known)
@@ -253,25 +254,37 @@ export async function syncComment(cid, pid, id) {
 
 // ---------- Stories ----------
 
+function storyLayers({ design }) {
+  try {
+    const layers = JSON.parse(design || '[]')
+    return Array.isArray(layers) ? layers : []
+  } catch {
+    return [] // décor illisible : la photo suffit
+  }
+}
+
 // Les textes posés sur la photo, de haut en bas : l'image rangée sur Cloudinary ne
 // les contient pas. `text` : stories d'avant l'éditeur.
-function storyTexts({ design, text: old }) {
-  let layers = []
-  try {
-    layers = JSON.parse(design || '[]')
-  } catch { /* décor illisible : la photo suffit */ }
-  const lines = (Array.isArray(layers) ? layers : []).filter((l) => typeof l?.text === 'string' && l.text.trim())
+function storyTexts(media) {
+  const { text: old } = media
+  const lines = storyLayers(media).filter((l) => typeof l?.text === 'string' && l.text.trim())
     .sort((a, b) => a.y - b.y).map((l) => l.text.trim())
   return [...lines, ...(old ? [old] : [])].join('\n')
 }
 
-function storyMessage({ author, story, media }) {
+function storyMessage({ author, story, media, shared }) {
   const written = storyTexts(media)
   return card([
-    withAvatar(author, `${named(author)}${author.verified ? ' ☑️' : ''}\na publié une story`),
-    { type: 12, items: [{ media: { url: photoUrl(media.photoId) } }] },
+    withAvatar(author, `${named(author)}${author.verified ? ' ☑️' : ''}\n${shared ? `a partagé en story la publication de ${named(shared.author)}` : 'a publié une story'}`),
+    { type: 12, items: [{ media: { url: photoUrl(shared ? shared.post.photos[0] : media.photoId) } }] },
     ...(written ? [text(clip(written, 2300))] : []),
-    { type: 1, components: [{ type: 2, style: 5, label: 'Voir le profil', url: profileUrl(author.username) }] },
+    {
+      type: 1,
+      components: [
+        ...(shared ? [{ type: 2, style: 5, label: 'Voir la publication', url: postUrl(shared.author.id, shared.post.id) }] : []),
+        { type: 2, style: 5, label: 'Voir le profil', url: profileUrl(author.username) },
+      ],
+    },
     text(`-# Disparaît <t:${Math.floor(story.expiresAt.toMillis() / 1000)}:R>`),
   ], 0x833ab4)
 }
@@ -282,7 +295,12 @@ async function readStory(cid, id) {
   )
   if (!story.exists || !media.exists || !author.exists) return null
   if (author.data().private || story.data().visibility !== 'public' || story.data().expiresAt.toMillis() <= Date.now()) return null
-  return { story: story.data(), media: media.data(), author: { id: cid, ...author.data() } }
+  const found = { story: story.data(), media: media.data(), author: { id: cid, ...author.data() } }
+  // Publication partagée : supprimée ou passée en privé, elle emporte l'annonce de la story.
+  const card = storyLayers(found.media).find((l) => isId(l?.cid) && isId(l.pid))
+  if (!card) return found
+  const shared = await readPublic(card.cid, card.pid)
+  return shared && { ...found, shared }
 }
 
 export async function syncStory(cid, id) {
@@ -290,7 +308,14 @@ export async function syncStory(cid, id) {
   const [{ known, busy }, found] = await Promise.all([readKnown(ref), readStory(cid, id)])
   if (!found) return known && removeMessage(ref, known)
   if (known || busy || !isRecent(found.story)) return
-  await sendOnce(ref, { cid, id, expiresAt: found.story.expiresAt }, storyMessage(found), () => readStory(cid, id))
+  const { shared } = found
+  const fields = { cid, id, expiresAt: found.story.expiresAt, ...(shared && { sharedCid: shared.author.id, sharedPid: shared.post.id }) }
+  await sendOnce(ref, fields, storyMessage(found), () => readStory(cid, id))
+}
+
+async function syncSharing(field, value) {
+  const sent = await db.collection('discordStories').where(field, '==', value).get()
+  for (const d of sent.docs) await quietly(syncStory(d.data().cid, d.data().id))
 }
 
 // Même gardée « à la une » sur le site, une story quitte le salon après 48 h.
@@ -391,7 +416,10 @@ export async function syncCharacter(cid) {
   const recent = posts.docs.map((d) => d.data()).sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
   const list = hidden ? [...recent, ...comments.docs.map((d) => d.data())] : recent.slice(0, 10)
   for (const pid of new Set(list.map((d) => d.pid))) await quietly(syncPost(cid, pid))
-  if (hidden) for (const d of stories.docs) await quietly(syncStory(cid, d.data().id))
+  if (hidden) {
+    for (const d of stories.docs) await quietly(syncStory(cid, d.data().id))
+    await syncSharing('sharedCid', cid)
+  }
 }
 
 // Discord en panne ne doit pas faire échouer une action déjà enregistrée.

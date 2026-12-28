@@ -71,7 +71,7 @@ const { db } = await import('../lib/firebase.js')
 const discord = await import('../api/discord.js')
 const site = await import('../api/site.js')
 const avatar = await import('../api/avatar.js')
-const { expireStories, syncLink } = await import('../lib/channel.js')
+const { expireStories, syncCharacter, syncLink, syncPost, syncStory } = await import('../lib/channel.js')
 const { addComment } = await import('../lib/insta.js')
 const { verifyToken } = await import('../lib/token.js')
 
@@ -570,4 +570,35 @@ test('pseudo avec _ : pas de barre oblique inverse dans le lien', async () => {
   for (const username of ['_ana_', 'a_b_', 'a_b_.c', 'a__b__c']) {
     assert.equal(named({ username }), `**${username.replaceAll('_', '\\_')}**`)
   }
+})
+
+test('publication partagée en story : photo et lien, retirée avec la publication', async () => {
+  const share = async (c, p) => {
+    const ref = db.collection(`characters/${ana}/stories`).doc()
+    const expiresAt = new Date(Date.now() + 86_400_000)
+    const design = JSON.stringify([{ cid: c, pid: p, x: 0.5, y: 0.5, size: 0.7, angle: 0 }, { text: 'Trop beau', y: 0.1 }])
+    await db.doc(`characters/${ana}/storyMedia/${ref.id}`).set({ photoId: 'fondflou00001', text: '', design, open: false, expiresAt })
+    await ref.set({ authorId: ana, visibility: 'public', highlight: '', createdAt: new Date(), expiresAt })
+    await syncStory(ana, ref.id)
+  }
+  const story = () => [...messages.values()].map((m) => JSON.stringify(m)).find((m) => m.includes('Trop beau'))
+  const one = await publish('dB')
+  await share(one.c, one.p)
+  assert.match(story(), /a partagé en story la publication de \*\*\[bob\]/)
+  assert.ok(story().includes((await one.ref.get()).data().photos[0]) && !story().includes('fondflou'))
+  assert.ok(story().includes(`/#/p/${one.c}/${one.p}`))
+  await one.ref.delete()
+  await syncPost(one.c, one.p)
+  assert.equal(story(), undefined)
+
+  // Auteur passé en privé, même si sa publication n'est pas dans le salon.
+  const two = await publish('dB')
+  await db.doc(`discordPosts/${two.c}_${two.p}`).delete()
+  await share(two.c, two.p)
+  assert.ok(story())
+  await db.doc(`characters/${bob}`).update({ private: true })
+  await syncCharacter(bob)
+  assert.equal(story(), undefined)
+  await share(two.c, two.p)
+  assert.equal(story(), undefined)
 })

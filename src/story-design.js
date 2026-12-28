@@ -26,7 +26,9 @@ const limit = (value, min, max) => Math.min(max, Math.max(min, value))
 const between = (value, min, max, fallback) => (Number.isFinite(value) ? limit(value, min, max) : fallback)
 const known = (value, choices, fallback) => (Object.hasOwn(choices, value) ? value : fallback)
 
-export const SIZE = { text: [0.025, 0.4], photo: [0.2, 6] }
+// Place d'une publication partagée ; `size` est sa largeur.
+export const CARD = { x: 0.5, y: 0.5, size: 0.7, angle: 0 }
+export const SIZE = { text: [0.025, 0.4], photo: [0.2, 6], card: [0.3, 1] }
 
 // Remet une couche dans les limites. Sert aussi à lire une story : son contenu
 // vient d'un autre joueur, rien n'est repris sans contrôle.
@@ -47,15 +49,27 @@ export function cleanLayer(layer) {
 export const newLayer = (change) => ({ id: crypto.randomUUID(), ...cleanLayer({}), ...change })
 export const canAddLayer = (layers) => layers.length < MAX_LAYERS
 
-export const writeDesign = (layers) =>
-  JSON.stringify(layers.filter((l) => l.text.trim()).map((l) => ({ ...cleanLayer(l), text: l.text.trim() })))
+// `card` : publication partagée, { cid, pid, x, y, size, angle }, rangée devant les textes.
+export const writeDesign = (layers, card) => JSON.stringify([
+  ...(card ? [card] : []),
+  ...layers.filter((l) => l.text.trim()).map((l) => ({ ...cleanLayer(l), text: l.text.trim() })),
+])
+
+const isId = (id) => typeof id === 'string' && /^[A-Za-z0-9]{10,40}$/.test(id)
 
 export function readDesign(json) {
-  if (!json) return []
   try {
-    return JSON.parse(json).slice(0, MAX_LAYERS).map(cleanLayer)
+    const list = JSON.parse(json || '[]')
+    const card = list.find((l) => isId(l.cid) && isId(l.pid))
+    return {
+      layers: list.filter((l) => l !== card).slice(0, MAX_LAYERS).map(cleanLayer),
+      card: card && {
+        cid: card.cid, pid: card.pid, x: between(card.x, 0, 1, 0.5), y: between(card.y, 0, 1, 0.5),
+        size: between(card.size, ...SIZE.card, CARD.size), angle: between(card.angle, -180, 180, 0),
+      },
+    }
   } catch {
-    return []
+    return { layers: [] }
   }
 }
 
@@ -77,6 +91,11 @@ export function layerStyle(layer) {
     textShadow: layer.box === 'aucun' ? '0 0 .25em rgb(0 0 0 / .35)' : 'none',
   }
 }
+
+// Les dimensions intérieures de la carte sont en em : elle grandit d'un bloc.
+export const cardStyle = ({ x, y, size, angle }) => ({
+  left: `${x * 100}%`, top: `${y * 100}%`, transform: `translate(-50%, -50%) rotate(${angle}deg)`, fontSize: `${size * 5}cqw`,
+})
 
 // ---------- Photo ----------
 

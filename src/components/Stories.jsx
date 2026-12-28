@@ -5,6 +5,7 @@ import { ago } from '../format'
 import { useStoryMedia } from '../images'
 import { useSession } from '../session-context'
 import { hasUnseen, markSeen } from '../seen'
+import { SharedPost } from './SharedPost'
 import { StoryLayers } from './StoryLayers'
 import { Avatar, Name, RichText, Spinner } from './ui'
 
@@ -107,6 +108,7 @@ export function StoryViewer({ groups, start, close }) {
           className="touch" onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)}
           onClick={(e) => move(e.nativeEvent.offsetX < e.currentTarget.clientWidth / 3 ? -1 : 1)}
         />
+        {photo?.card && <SharedPost key={story.id} card={photo.card} storyAuthor={story.authorId} link />}
         {photo && <StoryLayers layers={photo.layers} links />}
         <div className="story-head">
           <div className="bars">

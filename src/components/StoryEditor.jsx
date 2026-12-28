@@ -5,6 +5,7 @@ import {
   ALIGNS, BOXES, COLORS, FONTS, MAX_TEXT, SIZE, WHOLE, canAddLayer, fillSize, newLayer, photoSize, transform,
 } from '../story-design'
 import { MentionInput } from './MentionInput'
+import { PostSticker } from './SharedPost'
 import { StoryLayers } from './StoryLayers'
 
 const EMOJIS = ['❤️', '✨', '🔥', '😂', '😍', '🥂', '👑', '💋', '🌹', '🎉', '😭', '🤫', '👀', '💔', '🖤', '🕯️', '📸', '🎶', '☕', '🌙', '☀️', '❄️', '🏍️', '🩰']
@@ -30,7 +31,8 @@ function Palette({ value, pick }) {
   )
 }
 
-// `design` : { place, background, layers }. background vaut 'flou' ou une couleur.
+// `design` : { place, background, layers, post }. background vaut 'flou' ou une couleur.
+// `post` : publication partagée ; `place` place alors sa carte, à la place de la photo.
 export function StoryEditor({ photo, design, onChange }) {
   const [selected, setSelected] = useState(null) // id d'un texte, ou null = la photo
   const [emojis, setEmojis] = useState(false)
@@ -40,7 +42,8 @@ export function StoryEditor({ photo, design, onChange }) {
   const latest = useRef(design)
   useEffect(() => { latest.current = design }, [design])
 
-  const { place, background, layers } = design
+  const { place, background, layers, post } = design
+  const main = post ? SIZE.card : SIZE.photo
   const layer = layers.find((l) => l.id === selected)
   const item = layer ?? place
 
@@ -52,7 +55,7 @@ export function StoryEditor({ photo, design, onChange }) {
   const set = (id, next) => (latest.current.layers.some((l) => l.id === id)
     ? change({ layers: latest.current.layers.map((l) => (l.id === id ? { ...l, ...next } : l)) })
     : change({ place: { ...latest.current.place, ...next } }))
-  const bounds = (id) => (latest.current.layers.some((l) => l.id === id) ? SIZE.text : SIZE.photo)
+  const bounds = (id) => (latest.current.layers.some((l) => l.id === id) ? SIZE.text : main)
 
   const add = (text, extra) => {
     if (!canAddLayer(layers)) return
@@ -135,7 +138,7 @@ export function StoryEditor({ photo, design, onChange }) {
     set(selected, transform(item, step, bounds(selected)))
   }
 
-  const [min, max] = layer ? SIZE.text : SIZE.photo
+  const [min, max] = layer ? SIZE.text : main
   const full = photoSize(photo)
 
   return (
@@ -147,13 +150,15 @@ export function StoryEditor({ photo, design, onChange }) {
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={keyDown}
         >
           {background === 'flou' && <img src={photo.blur} alt="" className="story-blur" />}
-          <img
-            src={photo.url} alt="" className={`story-photo ${layer ? '' : 'on'}`} draggable="false"
-            style={{
-              width: `${full.width * place.size * 100}%`, height: `${full.height * place.size * 100}%`,
-              left: `${place.x * 100}%`, top: `${place.y * 100}%`, transform: `translate(-50%, -50%) rotate(${place.angle}deg)`,
-            }}
-          />
+          {post ? <PostSticker post={post} place={place} selected={!layer} /> : (
+            <img
+              src={photo.url} alt="" className={`story-photo ${layer ? '' : 'on'}`} draggable="false"
+              style={{
+                width: `${full.width * place.size * 100}%`, height: `${full.height * place.size * 100}%`,
+                left: `${place.x * 100}%`, top: `${place.y * 100}%`, transform: `translate(-50%, -50%) rotate(${place.angle}deg)`,
+              }}
+            />
+          )}
           <StoryLayers layers={layers} selected={selected} />
         </div>
       </div>
@@ -188,11 +193,13 @@ export function StoryEditor({ photo, design, onChange }) {
           </>
         ) : (
           <>
-            <p className="muted">Fais glisser la photo ou un texte. Touche un texte pour le modifier.</p>
-            <div className="formats" role="group" aria-label="Cadrage">
-              <button type="button" onClick={() => change({ place: WHOLE })}>Photo entière</button>
-              <button type="button" onClick={() => change({ place: { ...WHOLE, size: fillSize(photo) } })}>Remplir l'écran</button>
-            </div>
+            <p className="muted">Fais glisser la {post ? 'publication' : 'photo'} ou un texte. Touche un texte pour le modifier.</p>
+            {!post && (
+              <div className="formats" role="group" aria-label="Cadrage">
+                <button type="button" onClick={() => change({ place: WHOLE })}>Photo entière</button>
+                <button type="button" onClick={() => change({ place: { ...WHOLE, size: fillSize(photo) } })}>Remplir l'écran</button>
+              </div>
+            )}
             <div className="formats" role="group" aria-label="Fond">
               <button type="button" aria-pressed={background === 'flou'} onClick={() => change({ background: 'flou' })}>Fond flou</button>
             </div>

@@ -33,6 +33,9 @@ export async function openPhoto(file) {
   return { file, url: image.src, width, height, blur: draw(image, { x: 0, y: 0, width, height }, 18, 32, true).toDataURL() }
 }
 
+// Miniature d'une publication, pour le fond de la story qui la partage.
+export const openThumb = async (post) => openPhoto(new File([await (await fetch(post.thumb)).blob()], 'publication'))
+
 // Dessine la partie `crop` de la photo (par défaut, toute la photo).
 const whole = (bitmap) => ({ x: 0, y: 0, width: bitmap.width, height: bitmap.height })
 
@@ -76,7 +79,8 @@ async function compressPhoto(file, area, maxBytes = 200_000) {
 }
 
 // Fond la photo placée par l'éditeur et son fond en une image de story 1080 × 1920.
-export async function composeStory(photo, { place, background }) {
+// Une publication partagée (`post`) n'y est pas : seul le fond est dessiné.
+export async function composeStory(photo, { place, background, post }) {
   const bitmap = await decode(photo.file)
   const canvas = document.createElement('canvas')
   canvas.width = 1080
@@ -90,12 +94,14 @@ export async function composeStory(photo, { place, background }) {
     ctx.fillStyle = background
     ctx.fillRect(0, 0, canvas.width, canvas.height)
   }
-  const full = photoSize(photo)
-  const width = full.width * place.size * canvas.width
-  const height = full.height * place.size * canvas.height
-  ctx.translate(place.x * canvas.width, place.y * canvas.height)
-  ctx.rotate((place.angle * Math.PI) / 180)
-  ctx.drawImage(bitmap, -width / 2, -height / 2, width, height)
+  if (!post) {
+    const full = photoSize(photo)
+    const width = full.width * place.size * canvas.width
+    const height = full.height * place.size * canvas.height
+    ctx.translate(place.x * canvas.width, place.y * canvas.height)
+    ctx.rotate((place.angle * Math.PI) / 180)
+    ctx.drawImage(bitmap, -width / 2, -height / 2, width, height)
+  }
   let blob
   for (const quality of [0.85, 0.75, 0.65, 0.5]) {
     blob = await encode(canvas, quality)
@@ -155,7 +161,7 @@ function loadStory({ authorId, id }) {
       image.src = photoUrl(photoId)
       await image.decode()
       // Les stories d'avant l'éditeur n'ont qu'un `text`, affiché en bas.
-      return { url: image.src, text, layers: readDesign(design) }
+      return { url: image.src, text, ...readDesign(design) }
     })
     promise.catch(() => loaded.delete(id))
     loaded.set(id, promise)
