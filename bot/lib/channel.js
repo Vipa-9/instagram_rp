@@ -12,6 +12,7 @@ import { api } from './discord-api.js'
 import { db } from './firebase.js'
 import { characterRef, postRef } from './insta.js'
 import { photoUrl } from './photos.js'
+import { warnQuota } from './quota.js'
 
 const COMPONENTS_V2 = 1 << 15
 const MINUTE = 60_000
@@ -421,4 +422,7 @@ export async function syncCharacter(cid) {
 }
 
 // Discord en panne ne doit pas faire échouer une action déjà enregistrée.
-export const quietly = (work) => work.catch((error) => console.error('[salon]', error))
+export const quietly = (work) => work.catch((error) => {
+  console.error('[salon]', error)
+  return warnQuota(error)
+})

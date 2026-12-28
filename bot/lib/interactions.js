@@ -7,16 +7,20 @@ import {
   redeemLinkCode, switchCharacter, toggleLike, toggleStoryLike, toggleVerified, whoPlays,
 } from './insta.js'
 import { preparePhotos } from './photos.js'
+import { warnQuota } from './quota.js'
 
 export async function run(interaction) {
   let content
+  let failure
   try {
     content = interaction.type === 2 ? await command(interaction) : await onPost(interaction)
   } catch (error) {
+    failure = error
     content = error instanceof UserError ? error.message : 'Une erreur est survenue. Réessaie dans un instant.'
     if (!(error instanceof UserError)) console.error('[interaction]', error)
   }
   if (content) await answer(interaction, content)
+  await warnQuota(failure)
 }
 
 async function answer({ type, application_id: app, token }, content) {
