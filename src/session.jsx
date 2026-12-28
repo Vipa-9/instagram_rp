@@ -115,10 +115,13 @@ export function SessionProvider({ children }) {
   return (
     <SessionContext value={session}>
       {children}
-      {toast && <div className="toast" role="status">{toast.message}</div>}
+      {toast && <div key={toast.id} ref={showOnTop} popover="manual" className="toast" role="status">{toast.message}</div>}
     </SessionContext>
   )
 }
+
+// Au-dessus des fenêtres ouvertes, qui cacheraient le message.
+const showOnTop = (element) => element?.showPopover?.()
 
 function explain(error) {
   const messages = {

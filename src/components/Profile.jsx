@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FiArchive, FiBookmark, FiLock, FiMoreHorizontal, FiSlash } from 'react-icons/fi'
+import { FiArchive, FiBookmark, FiLink, FiLock, FiMoreHorizontal, FiSlash } from 'react-icons/fi'
 import {
   block, deleteStory, follow, getArchive, getCounts, getFollowIds, getHighlights, getLiveStories, getPinned,
   profileSource, removeFollow, setHighlight, unblock,
@@ -8,6 +8,7 @@ import { hasBot } from '../discord'
 import { useFeed, usePostChanges } from '../feed'
 import { longDate, plural } from '../format'
 import { useStoryMedia } from '../images'
+import { profileLink } from '../link'
 import { go } from '../router'
 import { hasUnseen } from '../seen'
 import { useSession } from '../session-context'
@@ -93,6 +94,7 @@ function Header({ character, visible, openStories, openDialog }) {
     <button type="button" disabled={!side || !n} onClick={() => setPeople(side)}><strong>{(n ?? 0).toLocaleString('fr-FR')}</strong> {n > 1 ? many : one}</button>
   )
   const editable = canEdit(cid)
+  const link = profileLink(character)
   return (
     <header className="profile">
       <button type="button" className="profile-pic" disabled={!stories.length} onClick={() => openStories([{ cid, stories }], 0)} aria-label="Voir la story">
@@ -116,6 +118,7 @@ function Header({ character, visible, openStories, openDialog }) {
         )}
         <strong>{character.displayName}</strong>
         {character.bio && <p className="bio"><RichText text={character.bio} /></p>}
+        {link && <a className="profile-link" href={link.href} title={link.href} target="_blank" rel="noopener noreferrer nofollow"><FiLink /><span>{link.text}</span></a>}
       </div>
       {visible && highlights.size > 0 && (
         <div className="tray highlights">

@@ -123,7 +123,7 @@ h1, h2, p, figure { margin: 0; }
 .spinner { width: 26px; height: 26px; margin: 28px auto; border: 3px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { rotate: 1turn; } }
 .toast {
-  position: fixed; left: 50%; bottom: 76px; translate: -50%; z-index: 50; max-width: min(90vw, 440px);
+  position: fixed; inset: auto auto 76px 50%; translate: -50%; z-index: 50; margin: 0; border: 0; pointer-events: none; max-width: min(90vw, 440px);
   padding: 12px 18px; border-radius: 10px; background: light-dark(#262626, #f0f0f0); color: light-dark(#fff, #111);
 }
 .page-title { font-size: 22px; margin: 16px 0; }
@@ -277,6 +277,9 @@ legend { padding: 0 0 10px; overflow-wrap: anywhere; }
 .lock { font-size: 14px; margin-left: 6px; }
 .counts { display: flex; gap: 28px; margin-bottom: 14px; font-size: 15px; }
 .bio { white-space: pre-wrap; max-width: 480px; }
+.profile-link { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; color: var(--link); font-weight: 600; }
+.profile-link svg { flex: none; }
+.profile-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .highlights { grid-column: 1 / -1; padding-left: 40px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .grid > * { position: relative; aspect-ratio: 1; background: var(--soft); }

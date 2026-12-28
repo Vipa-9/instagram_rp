@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { clampView, cropRect, fillZoom } from '../crop'
 import { createCharacter, updateCharacter } from '../data'
 import { makeAvatar, openPhoto } from '../images'
+import { MAX_LINK, cleanLink } from '../link'
 import { go } from '../router'
 import { useSession } from '../session-context'
 import { Cropper } from './Cropper'
@@ -9,9 +10,10 @@ import { MentionInput } from './MentionInput'
 import { Avatar, Modal } from './ui'
 
 export function CharacterForm({ character, close }) {
-  const { user, attempt, switchTo } = useSession()
+  const { user, attempt, say, switchTo } = useSession()
   const [form, setForm] = useState({
     username: character?.username ?? '', displayName: character?.displayName ?? '', bio: character?.bio ?? '',
+    link: character?.link ?? '', linkText: character?.linkText ?? '',
     avatar: character?.avatar ?? '', private: character?.private ?? false,
   })
   const [photo, setPhoto] = useState(null) // nouvelle photo à cadrer : { file, url, width, height, view }
@@ -20,8 +22,13 @@ export function CharacterForm({ character, close }) {
 
   const save = async (e) => {
     e.preventDefault()
+    const link = cleanLink(form.link)
+    if (link === null) return say('Ce lien n\'est pas valable. Exemple : https://exemple.com')
     setBusy(true)
-    const profile = { ...form, username: form.username.normalize('NFC'), displayName: form.displayName.trim(), bio: form.bio.trim() }
+    const profile = {
+      ...form, username: form.username.normalize('NFC'), displayName: form.displayName.trim(), bio: form.bio.trim(),
+      link, linkText: link && form.linkText.trim(),
+    }
     let cid
     const saved = await attempt(async () => {
       if (photo) profile.avatar = await makeAvatar(photo.file, cropRect(photo.view, photo, 1))
@@ -72,6 +79,17 @@ export function CharacterForm({ character, close }) {
             label="Bio" placeholder="@pseudo pour identifier un compte"
           />
         </div>
+        <label>Lien
+          <input
+            inputMode="url" maxLength={MAX_LINK} value={form.link} placeholder="https://…" autoCapitalize="none" spellCheck={false}
+            onChange={(e) => set({ link: e.target.value })}
+          />
+        </label>
+        {form.link.trim() && (
+          <label>Texte du lien
+            <input maxLength={60} value={form.linkText} placeholder="Sans texte : le nom du site" onChange={(e) => set({ linkText: e.target.value })} />
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={form.private} onChange={(e) => set({ private: e.target.checked })} />
           <span>Compte privé<small className="muted">Seuls les abonnés acceptés peuvent aimer, commenter et voir les stories. Les autres joueurs voient les publications sur le profil, pas dans leur fil.</small></span>
