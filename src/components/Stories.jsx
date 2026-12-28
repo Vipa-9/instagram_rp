@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FiChevronLeft, FiChevronRight, FiTrash2, FiX } from 'react-icons/fi'
-import { deleteStory, getLiveStories } from '../data'
-import { ago } from '../format'
+import { FiChevronLeft, FiChevronRight, FiEye, FiTrash2, FiX } from 'react-icons/fi'
+import { addView, deleteStory, getLiveStories, getViewers } from '../data'
+import { ago, plural } from '../format'
 import { useStoryMedia } from '../images'
+import { go } from '../router'
 import { useSession } from '../session-context'
-import { hasUnseen, markSeen } from '../seen'
+import { hasUnseen, isKnown, markSeen, remember } from '../seen'
 import { SharedPost } from './SharedPost'
 import { StoryLayers } from './StoryLayers'
-import { Avatar, Name, RichText, Spinner } from './ui'
+import { Avatar, CharacterRow, Modal, Name, RichText, Spinner } from './ui'
 
 const DURATION = 6000
 
@@ -59,18 +60,23 @@ export function StoryTray({ openStories }) {
 }
 
 export function StoryViewer({ groups, start, close }) {
-  const { byId, canEdit, attempt } = useSession()
+  const { me, byId, canEdit, isHidden, attempt } = useSession()
   const [[g, s], setPosition] = useState(() => {
     const unseen = groups[start].stories.findIndex((story) => hasUnseen([story]))
     return [start, Math.max(0, unseen)]
   })
   const [paused, setPaused] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [views, setViews] = useState(null) // { id de la story, viewers }
+  const [listing, setListing] = useState(false)
   const dialog = useRef(null)
   const group = groups[g]
   const story = group.stories[s]
   const character = byId.get(group.cid)
   const { photo, failed } = useStoryMedia(story)
+  const mine = canEdit(story.authorId)
+  const viewers = views?.id === story.id
+    ? views.viewers.filter((id) => !isHidden(id)).map((id) => byId.get(id)).filter(Boolean) : null
 
   const move = useCallback((step) => {
     setConfirming(false)
@@ -83,13 +89,25 @@ export function StoryViewer({ groups, start, close }) {
   useEffect(() => { dialog.current.showModal() }, [])
   useEffect(() => { if (photo) markSeen(story) }, [photo, story])
   useEffect(() => {
+    const key = `${me?.id}/${story.id}`
+    if (!photo || !me || me.id === story.authorId || isKnown(key)) return
+    addView(story, me).then(() => remember(key), () => {}) // refusée : la story reste lisible
+  }, [photo, story, me])
+  useEffect(() => {
+    if (!mine) return
+    let alive = true
+    getViewers(story).then((list) => alive && setViews({ id: story.id, viewers: list }), console.error)
+    return () => { alive = false }
+  }, [mine, story])
+  useEffect(() => {
     const keys = (e) => {
+      if (listing) return
       if (e.key === 'ArrowRight') move(1)
       if (e.key === 'ArrowLeft') move(-1)
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [move])
+  }, [move, listing])
 
   const remove = async () => {
     if (await attempt(() => deleteStory(story), 'Story supprimée.')) {
@@ -97,10 +115,10 @@ export function StoryViewer({ groups, start, close }) {
       window.dispatchEvent(new Event('published'))
     }
   }
-  const frozen = paused || confirming || !photo
+  const frozen = paused || confirming || listing || !photo
 
   return (
-    <dialog ref={dialog} className="viewer" aria-label="Story" onCancel={(e) => { e.preventDefault(); close() }}>
+    <dialog ref={dialog} className="viewer" aria-label="Story" onCancel={(e) => { if (e.target === dialog.current) { e.preventDefault(); close() } }}>
       <div className="story story-frame" onClick={(e) => e.target.closest('a') && close()}>
         {photo && <img src={photo.url} alt="" className="backdrop" />}
         {photo ? <img src={photo.url} alt="" className="picture" /> : failed ? <p>Story indisponible</p> : <Spinner />}
@@ -122,16 +140,27 @@ export function StoryViewer({ groups, start, close }) {
             <Avatar character={character} />
             <span onClick={close}><Name character={character} /></span>
             <span>{ago(story.createdAt)}</span>
-            {canEdit(story.authorId) && (confirming
+            {mine && (confirming
               ? <button type="button" className="pill" onClick={remove}>Supprimer définitivement</button>
               : <button type="button" className="icon" onClick={() => setConfirming(true)} aria-label="Supprimer la story"><FiTrash2 /></button>)}
             <button type="button" className="icon" onClick={close} aria-label="Fermer"><FiX /></button>
           </div>
         </div>
+        {viewers && (
+          <button type="button" className="story-views" onClick={() => setListing(true)}><FiEye /> {plural(viewers.length, 'vue')}</button>
+        )}
         {photo?.text && <div className="story-text"><span><RichText text={photo.text} /></span></div>}
       </div>
       <button type="button" className="arrow left" onClick={() => move(-1)} aria-label="Story précédente"><FiChevronLeft /></button>
       <button type="button" className="arrow right" onClick={() => move(1)} aria-label="Story suivante"><FiChevronRight /></button>
+      {listing && viewers && (
+        <Modal title={plural(viewers.length, 'vue')} close={() => setListing(false)}>
+          <div className="list">
+            {viewers.map((c) => <CharacterRow key={c.id} character={c} onClick={() => { close(); go(`u/${c.username}`) }} />)}
+            {!viewers.length && <p className="muted center">Personne n'a encore vu cette story.</p>}
+          </div>
+        </Modal>
+      )}
     </dialog>
   )
 }

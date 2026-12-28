@@ -151,7 +151,7 @@ async function syncVisibility(cid, isPrivate) {
 export async function deleteCharacter(character) {
   const cid = character.id
   for (const post of (await getDocs(sub(cid, 'posts'))).docs) await erasePost({ id: post.id, ...post.data() })
-  for (const name of ['stories', 'storyMedia', 'notifications']) {
+  for (const name of ['stories', 'storyMedia', 'storyViews', 'notifications']) {
     await inBatches((await getDocs(sub(cid, name))).docs, (batch, d) => batch.delete(d.ref))
   }
   for (const d of (await getDocs(sub(cid, 'followers'))).docs) await removeFollow(d.id, cid)
@@ -396,6 +396,7 @@ export async function setHighlight(story, title) {
 export async function deleteStory(story) {
   const batch = writeBatch(db)
   batch.delete(subDoc(story.authorId, 'storyMedia', story.id))
+  batch.delete(subDoc(story.authorId, 'storyViews', story.id))
   batch.delete(subDoc(story.authorId, 'stories', story.id))
   await batch.commit()
   tellStory(story.authorId, story.id)
@@ -417,6 +418,16 @@ export async function getLiveStories(privateIds) {
     groups.get(story.authorId).set(story.id, story)
   })
   return new Map([...groups].map(([cid, stories]) => [cid, [...stories.values()]]))
+}
+
+// Un document par story : une écriture par perso qui la voit, une lecture pour la liste.
+export const addView = (story, me) =>
+  setDoc(subDoc(story.authorId, 'storyViews', story.id), { viewers: arrayUnion(me.id), last: me.id }, { merge: true })
+
+// Identifiants des persos, du plus récent au plus ancien.
+export async function getViewers(story) {
+  const snap = await getDoc(subDoc(story.authorId, 'storyViews', story.id))
+  return snap.exists() ? [...snap.data().viewers].reverse() : []
 }
 
 // Une story encore visible (en cours ou à la une), sinon null.
