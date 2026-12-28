@@ -45,7 +45,12 @@ function avatarUrl(character) {
 }
 
 const text = (content) => ({ type: 10, content })
-const named = ({ username }) => `**[${escape(username)}](${profileUrl(username)})**`
+// Dans un lien, Discord affiche les barres obliques inverses au lieu de les
+// interpréter : le pseudo y va tel quel. S'il risque d'y passer en italique ou
+// souligné (_ana_, a_b_, a__b__c), on se passe du lien.
+export const named = ({ username }) => (/_.+_(?!\w)|__.+__/.test(username)
+  ? `**${escape(username)}**`
+  : `**[${username}](${profileUrl(username)})**`)
 
 // Le texte, avec l'avatar à côté s'il y en a un.
 function withAvatar(character, content) {

@@ -561,3 +561,13 @@ test('déblocage : rien si le perso n\'existe plus', async () => {
   await syncLink('deblocage', ana, bob)
   assert.equal(threadOf('** a débloqué **').length, 0)
 })
+
+test('pseudo avec _ : pas de barre oblique inverse dans le lien', async () => {
+  const { named } = await import('../lib/channel.js')
+  for (const username of ['Angie_R', 'a_b_c', 'a__b', '_ana', 'ana_']) {
+    assert.ok(named({ username }).startsWith(`**[${username}](`), username)
+  }
+  for (const username of ['_ana_', 'a_b_', 'a_b_.c', 'a__b__c']) {
+    assert.equal(named({ username }), `**${username.replaceAll('_', '\\_')}**`)
+  }
+})
