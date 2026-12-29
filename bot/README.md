@@ -60,4 +60,6 @@ puis autorise ce rôle dans Paramètres du serveur > Intégrations.
   Sans les droits sur les fils, ces annonces ne sont pas envoyées.
 - Les publications d'avant l'arrivée du bot n'y sont pas envoyées.
 - Si le bot est en panne, le site continue de marcher, mais le salon peut prendre du retard. Un ❤️ ou un commentaire remet la publication à jour.
+- Quand le quota gratuit de Firebase est épuisé, le bot l'annonce une fois par jour dans le salon et prévient `DISCORD_ADMIN_ID` en message privé.
+  Il lui faut le droit *Voir les anciens messages* : sans lui, il ne peut pas savoir si l'annonce du jour est déjà partie, et ne l'envoie pas dans le salon.
 - `npm test` lance les tests sur l'émulateur Firebase (il faut Java 21 ou plus récent), sans toucher aux vraies données.
