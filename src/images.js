@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { doc, getDoc } from 'firebase/firestore'
+import { doc } from 'firebase/firestore'
 import { cloudinaryConfig } from './cloudinary-config'
+import { getOnce } from './data'
 import { db, emulated } from './firebase'
 import { photoSize, readDesign } from './story-design'
 import { fold } from './username'
@@ -154,7 +155,7 @@ const loaded = new Map()
 // Image et texte d'une story. Refusé par les règles après 48 h, sauf à la une.
 function loadStory({ authorId, id }) {
   if (!loaded.has(id)) {
-    const promise = getDoc(doc(db, 'characters', authorId, 'storyMedia', id)).then(async (snap) => {
+    const promise = getOnce(doc(db, 'characters', authorId, 'storyMedia', id)).then(async (snap) => {
       if (!snap.exists()) throw new Error('Story introuvable')
       const { photoId, text, design } = snap.data()
       const image = new Image()

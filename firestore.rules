@@ -14,6 +14,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
 
+    // Chaque document lu ici (get, exists) compte dans le quota gratuit : dans un « ou »,
+    // le cas le plus courant et le moins coûteux passe en premier.
+
     // ---------- Identité ----------
     function playerDoc() {
       return /databases/$(db)/documents/players/$(request.auth.uid);
@@ -29,6 +32,10 @@ service cloud.firestore {
     }
     function ownsStrict(cid) {
       return exists(ownerDoc(cid)) && get(ownerDoc(cid)).data.uid == request.auth.uid;
+    }
+    // Pour lire ce qui est à soi : une lecture au lieu de deux.
+    function ownsToRead(cid) {
+      return ownsStrict(cid) || owns(cid);
     }
     function owns(cid) {
       return isPlayer() && (get(playerDoc()).data.admin == true || ownsStrict(cid));
@@ -119,7 +126,7 @@ service cloud.firestore {
     }
 
     match /owners/{cid} {
-      allow read: if isAdmin() || (request.auth != null && resource.data.uid == request.auth.uid);
+      allow read: if (request.auth != null && resource.data.uid == request.auth.uid) || isAdmin();
       allow create: if isPlayer()
         && request.resource.data.keys().hasOnly(['uid'])
         && (isAdmin()
@@ -202,8 +209,8 @@ service cloud.firestore {
 
       // ---------- Abonnements ----------
       match /followers/{fid} {
-        allow read: if owns(cid) || owns(fid)
-          || (resource.data.status == 'accepted' && canView(cid));
+        allow read: if (resource.data.status == 'accepted' && canView(cid))
+          || ownsToRead(cid) || owns(fid);
         allow create: if owns(fid) && fid != cid && !isBlocked(cid, fid)
           && request.resource.data.keys().hasOnly(['status', 'createdAt'])
           && request.resource.data.status
@@ -215,8 +222,8 @@ service cloud.firestore {
 
       // Miroir de followers, vu depuis l'abonné (ici cid = abonné, tid = suivi)
       match /following/{tid} {
-        allow read: if owns(cid)
-          || (resource.data.status == 'accepted' && canView(cid));
+        allow read: if (resource.data.status == 'accepted' && canView(cid))
+          || ownsToRead(cid);
         allow create, update: if (owns(cid) || owns(tid))
           && request.resource.data.keys().hasOnly(['status', 'createdAt'])
           && request.resource.data.status == getAfter(followerDoc(tid, cid)).data.status;
@@ -226,7 +233,7 @@ service cloud.firestore {
       // ---------- Blocages ----------
       // Bloquer retire, dans le même lot, les abonnements des deux côtés.
       match /blocked/{tid} {
-        allow read: if owns(cid);
+        allow read: if ownsToRead(cid);
         allow create: if owns(cid) && tid != cid && exists(characterDoc(tid))
           && request.resource.data.keys().hasOnly(['createdAt'])
           && request.resource.data.createdAt == request.time
@@ -238,7 +245,7 @@ service cloud.firestore {
 
       // Miroir de blocked, vu depuis le perso bloqué (ici cid = bloqué, fid = bloqueur)
       match /blockedBy/{fid} {
-        allow read: if owns(cid);
+        allow read: if ownsToRead(cid);
         allow create: if owns(fid)
           && request.resource.data.keys().hasOnly(['createdAt'])
           && existsAfter(blockDoc(fid, cid));
@@ -326,8 +333,8 @@ service cloud.firestore {
       }
 
       match /storyMedia/{sid} {
-        allow get: if owns(cid)
-          || (canView(cid) && (resource.data.open == true || resource.data.expiresAt > request.time));
+        allow get: if ((resource.data.open == true || resource.data.expiresAt > request.time) && canView(cid))
+          || owns(cid);
         allow list: if owns(cid);
         allow create: if owns(cid)
           && request.resource.data.keys().hasOnly(['photoId', 'text', 'design', 'open', 'expiresAt'])
@@ -368,7 +375,7 @@ service cloud.firestore {
       // Un document {story}_{perso} par j'aime : chacun ne lit que les siens,
       // l'auteur de la story lit la liste.
       match /storyLikes/{id} {
-        allow get: if owns(cid) || owns(id.split('_')[1]);
+        allow get: if owns(id.split('_')[1]) || owns(cid);
         allow list: if owns(cid);
         allow create, update: if request.resource.data.keys().hasOnly(['story', 'from', 'createdAt'])
           && id == request.resource.data.story + '_' + request.resource.data.from
@@ -381,7 +388,8 @@ service cloud.firestore {
 
       // ---------- Notifications ----------
       match /notifications/{id} {
-        allow read, delete: if owns(cid);
+        allow read: if ownsToRead(cid);
+        allow delete: if owns(cid);
         allow create: if request.resource.data.keys().hasOnly(['type', 'from', 'postAuthor', 'postId', 'storyId', 'read', 'createdAt'])
           && request.resource.data.type in ['like', 'comment', 'reply', 'mention', 'commentMention', 'storyMention', 'storyShare', 'storyLike', 'follow', 'accept']
           && request.resource.data.from != cid

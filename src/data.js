@@ -1,7 +1,8 @@
 // Toutes les écritures et lectures Firestore passent par ici.
 import {
   Timestamp, addDoc, arrayRemove, arrayUnion, collection, collectionGroup, deleteDoc, doc,
-  getCountFromServer, getDoc, getDocFromServer, getDocs, getDocsFromServer, increment, limit, orderBy, query, serverTimestamp, setDoc,
+  getCountFromServer, getDoc, getDocFromCache, getDocFromServer, getDocs, getDocsFromCache, getDocsFromServer, increment, limit, orderBy, query, queryEqual, refEqual,
+  serverTimestamp, setDoc,
   startAfter, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'firebase/auth'
@@ -9,6 +10,7 @@ import { tellBlock, tellCharacter, tellComment, tellCounts, tellFollow, tellNewP
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
+import { latest } from './live'
 import { MENTION, fold, isUsername } from './username'
 
 const STORY_LIFE = 48 * 60 * 60 * 1000
@@ -28,6 +30,42 @@ async function changeCharacter(cid, change) {
   touch(batch, cid)
   await batch.commit()
 }
+
+// ---------- Lectures épargnées ----------
+
+// Pendant 5 minutes, la même demande ressort de l'appareil au lieu d'être relue et
+// comptée. Recharger la page ou écrire soi-même (`forget`) relit tout.
+const FRESH = 5 * 60 * 1000
+const isFresh = ({ at }, delay = FRESH) => Date.now() - at < delay
+let recent = [] // { ref, at, paths } ; paths : ce que le serveur a répondu
+// Gardés 30 minutes : chaque profil ouvert en demande trois.
+let counts = new Map() // perso -> { at, value }
+const forget = () => { recent = []; counts = new Map() }
+
+async function getRecent(ref) {
+  const known = recent.find((r) => isFresh(r) && queryEqual(r.ref, ref))
+  if (known) {
+    // Le cache peut aussi contenir ce que d'autres ont supprimé : on s'en tient à la réponse du serveur.
+    const docs = (await getDocsFromCache(ref)).docs.filter((d) => known.paths.has(d.ref.path))
+    if (docs.length === known.paths.size) return { docs, size: docs.length }
+  }
+  const snap = await getDocs(ref)
+  if (!snap.metadata.fromCache) {
+    recent = [...recent.filter((r) => isFresh(r) && !queryEqual(r.ref, ref)), { ref, at: Date.now(), paths: new Set(snap.docs.map((d) => d.ref.path)) }]
+  }
+  return snap
+}
+
+let recentDocs = []
+async function getRecentDoc(ref) {
+  if (recentDocs.some((r) => isFresh(r) && refEqual(r.ref, ref))) return getOnce(ref)
+  const snap = await getDoc(ref)
+  recentDocs = [...recentDocs.filter((r) => isFresh(r) && !refEqual(r.ref, ref)), { ref, at: Date.now() }]
+  return snap
+}
+
+// Pour ce qui ne change pas une fois écrit : lu une seule fois par appareil.
+export const getOnce = (ref) => getDocFromCache(ref).catch(() => getDoc(ref))
 
 async function inBatches(items, apply, size = 400) {
   for (let i = 0; i < items.length; i += size) {
@@ -155,6 +193,7 @@ async function syncVisibility(cid, isPrivate) {
     getDocs(query(sub(cid, 'stories'), stale)),
   ])
   await inBatches([...posts.docs, ...stories.docs], (batch, d) => batch.update(d.ref, { visibility }))
+  forget()
   if (!isPrivate) {
     const pending = await getDocs(query(sub(cid, 'followers'), where('status', '==', 'pending')))
     await Promise.all(pending.docs.map((d) => acceptFollower(cid, d.id)))
@@ -201,6 +240,7 @@ export async function follow(me, target) {
   batch.set(subDoc(target.id, 'followers', me.id), { status, createdAt: serverTimestamp() })
   batch.set(subDoc(me.id, 'following', target.id), { status, createdAt: serverTimestamp() })
   await batch.commit()
+  forget()
   if (status === 'accepted') {
     notify(target.id, me.id, 'follow')
     tellFollow(me.id, target.id)
@@ -212,6 +252,7 @@ export async function acceptFollower(cid, followerId) {
   batch.update(subDoc(cid, 'followers', followerId), { status: 'accepted' })
   batch.set(subDoc(followerId, 'following', cid), { status: 'accepted', createdAt: serverTimestamp() })
   await batch.commit()
+  forget()
   notify(followerId, cid, 'accept')
   tellFollow(followerId, cid)
 }
@@ -221,6 +262,7 @@ export async function removeFollow(followerId, targetId) {
   batch.delete(subDoc(targetId, 'followers', followerId))
   batch.delete(subDoc(followerId, 'following', targetId))
   await batch.commit()
+  forget()
 }
 
 // ---------- Blocages ----------
@@ -234,6 +276,7 @@ export async function block(cid, targetId) {
     batch.delete(subDoc(b, 'following', a))
   }
   await batch.commit()
+  forget()
   tellBlock(cid, targetId)
 }
 
@@ -255,6 +298,12 @@ const accepted = where('status', '==', 'accepted')
 
 // Les abonnés d'un compte privé ne sont comptés que pour qui a le droit de les voir.
 export async function getCounts(cid, withFollows) {
+  const key = `${cid}/${withFollows}`
+  if (!counts.has(key) || !isFresh(counts.get(key), 6 * FRESH)) counts.set(key, { at: Date.now(), value: await countAll(cid, withFollows) })
+  return counts.get(key).value
+}
+
+async function countAll(cid, withFollows) {
   if (!withFollows) return { posts: (await getCountFromServer(sub(cid, 'posts'))).data().count }
   const [posts, followers, following] = await Promise.all([
     getCountFromServer(sub(cid, 'posts')),
@@ -265,7 +314,7 @@ export async function getCounts(cid, withFollows) {
 }
 
 export async function getFollowIds(cid, side) {
-  return (await getDocs(query(sub(cid, side), accepted))).docs.map((d) => d.id)
+  return (await getRecent(query(sub(cid, side), accepted))).docs.map((d) => d.id)
 }
 
 // ---------- Publications ----------
@@ -280,6 +329,7 @@ export async function createPost(me, photos, ratio, caption, characters) {
     visibility: me.private ? 'private' : 'public',
     likes: [], commentCount: 0, createdAt: serverTimestamp(),
   })
+  forget()
   notifyMentions('mention', caption, me, characters, me.id, postRef.id)
   tellNewPost(me.id, postRef.id)
   return postRef.id
@@ -305,7 +355,7 @@ const MAX_PINNED = 3
 // Une publication supprimée depuis Discord peut rester dans la liste : on l'ignore.
 export async function getPinned(cid, ids) {
   const known = (Array.isArray(ids) ? ids : []).slice(0, MAX_PINNED).filter((id) => /^[A-Za-z0-9]+$/.test(id))
-  const snaps = await Promise.all(known.map((id) => getDoc(subDoc(cid, 'posts', id)).catch(() => null)))
+  const snaps = await Promise.all(known.map((id) => getRecentDoc(subDoc(cid, 'posts', id)).catch(() => null)))
   return snaps.filter((snap) => snap?.exists()).map((snap) => ({ id: snap.id, ...snap.data() }))
 }
 
@@ -323,6 +373,7 @@ async function erasePost(post) {
   const comments = await getDocs(collection(ref, 'comments'))
   await inBatches(comments.docs, (batch, d) => batch.delete(d.ref))
   await deleteDoc(ref)
+  forget()
 }
 
 export async function toggleLike(post, me, liked) {
@@ -339,7 +390,7 @@ export const commentsQuery = (post) =>
   query(collection(subDoc(post.authorId, 'posts', post.id), 'comments'), orderBy('createdAt', 'asc'))
 export const postRefOf = (cid, pid) => subDoc(cid, 'posts', pid)
 export async function getPost(cid, pid) {
-  const snap = await getDoc(postRefOf(cid, pid))
+  const snap = await getRecentDoc(postRefOf(cid, pid))
   return snap.exists() ? { id: snap.id, ...snap.data() } : null
 }
 
@@ -394,7 +445,7 @@ export async function createStory(me, photo, design, characters) {
     highlight: '', createdAt: serverTimestamp(), expiresAt,
   })
   await batch.commit()
-  liveStories = null
+  forget()
   const author = design.post?.authorId
   if (author) notify(author, me.id, 'storyShare', design.post, ref.id)
   notifyMentions('storyMention', design.layers.map((l) => l.text).join('\n'), me, characters, me.id, null, [author])
@@ -406,6 +457,7 @@ export async function setHighlight(story, title) {
   batch.update(subDoc(story.authorId, 'stories', story.id), { highlight: title.trim() })
   batch.update(subDoc(story.authorId, 'storyMedia', story.id), { open: Boolean(title.trim()) })
   await batch.commit()
+  forget()
 }
 
 export async function deleteStory(story) {
@@ -416,7 +468,7 @@ export async function deleteStory(story) {
   batch.delete(subDoc(story.authorId, 'storyViews', story.id))
   batch.delete(subDoc(story.authorId, 'stories', story.id))
   await batch.commit()
-  liveStories = null
+  forget()
   tellStory(story.authorId, story.id)
 }
 
@@ -428,32 +480,18 @@ const alive = () => where('expiresAt', '>', Timestamp.fromMillis(Math.floor(Date
 const isAlive = (story) => story.expiresAt.toMillis() > Date.now()
 
 // Stories en cours : comptes publics, plus comptes privés visibles par le perso.
-// Gardées 5 minutes, car la barre se recharge à chaque retour sur la page.
-let liveStories = null // { key, at, found }
 export async function getLiveStories(privateIds) {
-  const key = [...privateIds].sort().join()
-  if (liveStories?.key !== key || Date.now() - liveStories.at > 5 * 60 * 1000) {
-    const now = { key, at: Date.now(), found: loadLiveStories(privateIds) }
-    liveStories = now
-    now.found.then(({ complete }) => { if (!complete && liveStories === now) liveStories = null })
-  }
+  const all = (visibility) => getRecent(query(collectionGroup(db, 'stories'), where('visibility', '==', visibility), alive()))
+  const results = await Promise.allSettled([all('public'), ...(privateIds.length ? [all('private')] : [])])
+  results.filter((r) => r.status === 'rejected').forEach((r) => console.error(r.reason))
   const groups = new Map()
-  for (const story of (await liveStories.found).stories.filter(isAlive)) {
-    groups.set(story.authorId, [...(groups.get(story.authorId) ?? []), story])
-  }
+  results.flatMap((r) => (r.status === 'fulfilled' ? rows(r.value) : []))
+    .filter((s) => isAlive(s) && (s.visibility === 'public' || privateIds.includes(s.authorId))).sort(byDate)
+    .forEach((story) => groups.set(story.authorId, [...(groups.get(story.authorId) ?? []), story]))
   return groups
 }
 
-async function loadLiveStories(privateIds) {
-  const all = (visibility) => getDocs(query(collectionGroup(db, 'stories'), where('visibility', '==', visibility), alive()))
-  const results = await Promise.allSettled([all('public'), ...(privateIds.length ? [all('private')] : [])])
-  results.filter((r) => r.status === 'rejected').forEach((r) => console.error(r.reason))
-  const stories = results.flatMap((r) => (r.status === 'fulfilled' ? rows(r.value) : []))
-    .filter((s) => s.visibility === 'public' || privateIds.includes(s.authorId)).sort(byDate)
-  return { stories, complete: results.every((r) => r.status === 'fulfilled') }
-}
-
-export const getLiveStoriesOf = async (cid) => rows(await getDocs(query(sub(cid, 'stories'), alive()))).filter(isAlive).sort(byDate)
+export const getLiveStoriesOf = async (cid) => rows(await getRecent(query(sub(cid, 'stories'), alive()))).filter(isAlive).sort(byDate)
 
 // Un document par story : une écriture par perso qui la voit, une lecture pour la liste.
 export const addView = (story, me) =>
@@ -469,7 +507,7 @@ const storyLikesQuery = (story) => query(sub(story.authorId, 'storyLikes'), wher
 const storyLikeRef = (story, me) => subDoc(story.authorId, 'storyLikes', `${story.id}_${me.id}`)
 
 export const getStoryLikers = async (story) => (await getDocs(storyLikesQuery(story))).docs.map((d) => d.data().from)
-export const hasLikedStory = async (story, me) => (await getDoc(storyLikeRef(story, me))).exists()
+export const hasLikedStory = async (story, me) => (await getOnce(storyLikeRef(story, me))).exists()
 
 export async function toggleStoryLike(story, me, liked) {
   if (liked) return deleteDoc(storyLikeRef(story, me))
@@ -486,12 +524,12 @@ export async function getStory(cid, id) {
 }
 
 export async function getHighlights(cid) {
-  const stories = rows(await getDocs(query(sub(cid, 'stories'), where('highlight', '>', '')))).sort(byDate)
+  const stories = rows(await getRecent(query(sub(cid, 'stories'), where('highlight', '>', '')))).sort(byDate)
   return Map.groupBy ? Map.groupBy(stories, (s) => s.highlight) : stories.reduce(
     (map, s) => map.set(s.highlight, [...(map.get(s.highlight) || []), s]), new Map())
 }
 
-export const getArchive = async (cid) => rows(await getDocs(query(sub(cid, 'stories'), orderBy('createdAt', 'desc'))))
+export const getArchive = async (cid) => rows(await getRecent(query(sub(cid, 'stories'), orderBy('createdAt', 'desc'))))
 
 // ---------- Fils ----------
 
@@ -519,7 +557,7 @@ export function createFeed(sources, pageSize = 8) {
     const parts = [stream.source, ...(stream.last ? [startAfter(stream.last)] : []), limit(step)]
     let snap
     try {
-      snap = await getDocs(query(...parts))
+      snap = await getRecent(query(...parts))
     } catch (error) {
       // Compte devenu privé entre-temps : on l'ignore sans bloquer tout le fil.
       if (streams.length === 1 || error.code !== 'permission-denied') throw error
@@ -590,11 +628,13 @@ export const markRead = (cid, list) => {
   return inBatches(list.filter((n) => !n.read), (batch, n) => batch.update(subDoc(cid, 'notifications', n.id), { read: true }))
 }
 
-// Gardé 5 minutes : la liste des persos le demande pour chacun à chaque ouverture.
+// Gardé 15 minutes : la liste des persos le demande pour chacun à chaque ouverture.
 const unread = new Map()
 export async function countUnread(cid) {
+  const live = latest(`unread/${cid}`) // perso incarné récemment : déjà connu, en direct
+  if (live) return live.size
   const known = unread.get(cid)
-  if (known && Date.now() - known.at < 5 * 60 * 1000) return known.count
+  if (known && isFresh(known, 3 * FRESH)) return known.count
   const { count } = (await getCountFromServer(query(sub(cid, 'notifications'), where('read', '==', false)))).data()
   unread.set(cid, { at: Date.now(), count })
   return count
