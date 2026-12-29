@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
+import { collection, doc, query, where } from 'firebase/firestore'
 import { watchCharacters } from './characters'
 import { auth, db, wipeOnReload } from './firebase'
 import { blockedByQuery, blockedQuery, followingQuery, setActiveCharacter } from './data'
+import { listen } from './live'
 import { go } from './router'
 import { SessionContext } from './session-context'
 import { fold } from './username'
@@ -18,11 +19,7 @@ function useLive(key, makeRef, read, initial) {
   useEffect(() => { latest.current = { makeRef, read } })
   useEffect(() => {
     if (!key) return
-    return onSnapshot(
-      latest.current.makeRef(),
-      (snap) => setState({ key, value: latest.current.read(snap) }),
-      (error) => { console.error(key, error); setState({ key, value: latest.current.read(null) }) },
-    )
+    return listen(key, latest.current.makeRef, (snap) => setState({ key, value: latest.current.read(snap) }))
   }, [key])
   return key && state.key === key ? state.value : initial
 }

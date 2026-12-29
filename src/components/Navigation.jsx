@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { FiHeart, FiHome, FiLogIn, FiPlus, FiPlusSquare, FiSearch, FiSettings, FiShield } from 'react-icons/fi'
-import { collection, onSnapshot, query, where, limit } from 'firebase/firestore'
+import { collection, query, where, limit } from 'firebase/firestore'
 import { countUnread, requestsQuery } from '../data'
 import { db } from '../firebase'
+import { listen } from '../live'
 import { go } from '../router'
 import { useSession } from '../session-context'
 import { fold } from '../username'
@@ -12,11 +13,10 @@ function useBadge(cid) {
   const [counts, setCounts] = useState({})
   useEffect(() => {
     if (!cid) return
-    const put = (name) => (snap) => setCounts((c) => ({ ...(c.cid === cid ? c : { cid }), [name]: snap.size }))
-    const ignore = (error) => console.error(error)
+    const put = (name) => (snap) => setCounts((c) => ({ ...(c.cid === cid ? c : { cid }), [name]: snap?.size ?? 0 }))
     const stops = [
-      onSnapshot(query(collection(db, 'characters', cid, 'notifications'), where('read', '==', false), limit(20)), put('unread'), ignore),
-      onSnapshot(requestsQuery(cid), put('requests'), ignore),
+      listen(`unread/${cid}`, () => query(collection(db, 'characters', cid, 'notifications'), where('read', '==', false), limit(20)), put('unread')),
+      listen(`requests/${cid}`, () => requestsQuery(cid), put('requests')),
     ]
     return () => stops.forEach((stop) => stop())
   }, [cid])
