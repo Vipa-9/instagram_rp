@@ -5,6 +5,9 @@ import { onSnapshot } from 'firebase/firestore'
 const KEEP = 10 * 60 * 1000
 const open = new Map() // clé -> { listeners, snap, stop, timer }
 
+// Le dernier résultat d'une écoute encore ouverte, sans rien lire.
+export const latest = (key) => open.get(key)?.snap
+
 // `notify` reçoit chaque résultat, ou null si la lecture est refusée.
 export function listen(key, makeRef, notify) {
   let entry = open.get(key)

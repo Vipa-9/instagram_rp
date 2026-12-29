@@ -10,6 +10,7 @@ import { tellBlock, tellCharacter, tellComment, tellCounts, tellFollow, tellNewP
 import { accountCreationAuth, db } from './firebase'
 import { composeStory, makeThumb, uploadBlob, uploadPhoto } from './images'
 import { writeDesign } from './story-design'
+import { latest } from './live'
 import { MENTION, fold, isUsername } from './username'
 
 const STORY_LIFE = 48 * 60 * 60 * 1000
@@ -35,8 +36,9 @@ async function changeCharacter(cid, change) {
 // Pendant 5 minutes, la même demande ressort de l'appareil au lieu d'être relue et
 // comptée. Recharger la page ou écrire soi-même (`forget`) relit tout.
 const FRESH = 5 * 60 * 1000
-const isFresh = ({ at }) => Date.now() - at < FRESH
+const isFresh = ({ at }, delay = FRESH) => Date.now() - at < delay
 let recent = [] // { ref, at, paths } ; paths : ce que le serveur a répondu
+// Gardés 30 minutes : chaque profil ouvert en demande trois.
 let counts = new Map() // perso -> { at, value }
 const forget = () => { recent = []; counts = new Map() }
 
@@ -297,7 +299,7 @@ const accepted = where('status', '==', 'accepted')
 // Les abonnés d'un compte privé ne sont comptés que pour qui a le droit de les voir.
 export async function getCounts(cid, withFollows) {
   const key = `${cid}/${withFollows}`
-  if (!counts.has(key) || !isFresh(counts.get(key))) counts.set(key, { at: Date.now(), value: await countAll(cid, withFollows) })
+  if (!counts.has(key) || !isFresh(counts.get(key), 6 * FRESH)) counts.set(key, { at: Date.now(), value: await countAll(cid, withFollows) })
   return counts.get(key).value
 }
 
@@ -626,11 +628,13 @@ export const markRead = (cid, list) => {
   return inBatches(list.filter((n) => !n.read), (batch, n) => batch.update(subDoc(cid, 'notifications', n.id), { read: true }))
 }
 
-// Gardé 5 minutes : la liste des persos le demande pour chacun à chaque ouverture.
+// Gardé 15 minutes : la liste des persos le demande pour chacun à chaque ouverture.
 const unread = new Map()
 export async function countUnread(cid) {
+  const live = latest(`unread/${cid}`) // perso incarné récemment : déjà connu, en direct
+  if (live) return live.size
   const known = unread.get(cid)
-  if (known && Date.now() - known.at < 5 * 60 * 1000) return known.count
+  if (known && isFresh(known, 3 * FRESH)) return known.count
   const { count } = (await getCountFromServer(query(sub(cid, 'notifications'), where('read', '==', false)))).data()
   unread.set(cid, { at: Date.now(), count })
   return count
