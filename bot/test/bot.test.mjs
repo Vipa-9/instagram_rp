@@ -21,6 +21,9 @@ let answers = []
 let early404 = 0
 let nextId = 1
 let direct = [] // messages privés
+let notices = [] // annonces de panne dans le salon
+let noNotices = false
+let noHistory = false
 
 const server = createServer(async (req, res) => {
   const chunks = []
@@ -45,9 +48,12 @@ const server = createServer(async (req, res) => {
     return send(201, { id: source })
   }
   if (url === '/users/@me/channels') return body.recipient_id === 'admin' ? send(200, { id: 'dm' }) : send(403, { code: 50007 })
-  if (url.startsWith('/channels/dm/messages')) {
-    if (method === 'GET') return send(200, direct)
-    if (!direct.some((m) => m.nonce === body.nonce)) direct.unshift({ ...body, timestamp: new Date().toISOString() })
+  if (url.startsWith('/channels/dm/messages') || (url.startsWith('/channels/c1/messages') && (method === 'GET' || body?.nonce))) {
+    const list = url.includes('/dm/') ? direct : notices
+    if (list === notices && noNotices) return send(403, { code: 50001 })
+    if (method === 'GET') return send(200, list === direct ? direct : noHistory ? [] : [...notices, { content: 'une publication', timestamp: new Date().toISOString() }])
+    // Comme Discord : le `nonce` vaut pour tous les salons du bot.
+    if (![...direct, ...notices].some((m) => m.nonce === body.nonce)) list.unshift({ ...body, timestamp: new Date().toISOString() })
     return send(200, {})
   }
   const place = url.split('/')[2]
@@ -651,12 +657,21 @@ test('story : j\'aime comme sur le site, sans compteur public', async () => {
   assert.equal((await db.collection(`characters/${ana}/storyLikes`).get()).size, 0)
 })
 
-test('quota épuisé : un seul message privé par jour, quelle que soit l\'instance', async () => {
-  const { quotaDay } = await import('../lib/quota.js')
+test('quota épuisé : un message privé et une annonce par jour, quelle que soit l\'instance', async () => {
+  const { pauseText, quotaDay } = await import('../lib/quota.js')
   const at = (time) => { const { start, end } = quotaDay(Date.parse(time)); return [start, end].map((t) => new Date(t).toISOString()) }
   assert.deepEqual(at('2026-12-28T16:35:00Z'), ['2026-12-28T08:00:00.000Z', '2026-12-29T08:00:00.000Z'])
   assert.deepEqual(at('2026-12-28T07:59:00Z'), ['2026-12-27T08:00:00.000Z', '2026-12-28T08:00:00.000Z'])
   assert.deepEqual(at('2027-03-14T18:00:00Z'), ['2027-03-14T08:00:00.000Z', '2027-03-15T07:00:00.000Z']) // heure d'été
+
+  const pause = (time) => pauseText(quotaDay(Date.parse(time)).end, Date.parse(time))
+  assert.equal(pause('2026-12-29T19:39:00Z'), ` jusqu'à demain, vers 9h.**
+On a atteint la limite gratuite du jour. Vos comptes et vos publications ne sont pas perdus.
+D'ici là, évitez de publier, de mettre des stories ou de recharger le site : le bot n'annoncerait rien. Gardez vos posts prêts pour demain !`)
+  assert.match(pause('2026-12-29T22:59:00Z'), /demain, vers 9h.*pour demain !$/s)
+  assert.match(pause('2026-12-29T23:00:00Z'), /ce matin, vers 9h.*pour tout à l'heure !$/s) // minuit à Bruxelles
+  assert.match(pause('2026-12-30T08:01:00Z'), /demain, vers 9h/)
+  assert.match(pause('2027-03-20T19:00:00Z'), /demain, vers 8h/) // heure d'été aux États-Unis seulement
 
   const error = Object.assign(new Error('Quota exceeded.'), { code: 8 })
   const logs = []
@@ -669,23 +684,39 @@ test('quota épuisé : un seul message privé par jour, quelle que soit l\'insta
     await (await instance('a')).warnQuota(error)
     assert.match(logs.at(-1), /alerte non envoyée.*50007/)
     assert.equal(direct.length, 0)
+    assert.equal(notices.length, 1, 'message privé refusé : l\'annonce part quand même')
 
+    notices = []
+    noNotices = true
     process.env.DISCORD_ADMIN_ID = 'admin'
+    const e = await instance('e')
+    await e.warnQuota(error)
+    assert.deepEqual([direct.length, notices.length], [1, 0], 'salon refusé : le message privé part quand même')
+    noNotices = false
+    noHistory = true
+    await e.warnQuota(error)
+    assert.equal(notices.length, 0, 'sans l\'historique du salon : pas d\'annonce en boucle')
+    noHistory = false
+    await e.warnQuota(error)
+    assert.deepEqual([direct.length, notices.length], [1, 1], 'annonce réessayée à l\'erreur suivante')
+    direct = []
+    notices = []
     db.doc = down
     db.collection = down
     // Le site, un bouton Discord et le passage régulier, chacun de son côté.
     await assert.rejects(fromSite('ana', { action: 'story', cid: ana, id: 'story00000000000009' }), /Quota/)
-    await wait('alerte', () => direct.length)
+    await wait('alerte', () => direct.length && notices.length)
+    assert.match(notices[0].content, /^⚠️ \*\*Le site Instagram est en pause jusqu'à (demain|ce matin), vers \d+h\.\*\*\n/)
     assert.match(direct[0].content, /Quota Firebase épuisé.*Retour prévu : .*heure de Bruxelles/s)
     await Promise.all([1, 2, 3].map(async (n) => (await instance(n)).warnQuota(error)))
-    direct[0].nonce = null // quelques minutes plus tard, Discord a oublié le nonce
+    direct[0].nonce = notices[0].nonce = null // quelques minutes plus tard, Discord a oublié le nonce
     await (await instance('b')).warnQuota(error)
-    assert.equal(direct.length, 1)
-    direct[0].timestamp = new Date(Date.now() - 86_400_000).toISOString() // le lendemain
+    assert.deepEqual([direct.length, notices.length], [1, 1])
+    direct[0].timestamp = notices[0].timestamp = new Date(Date.now() - 86_400_000).toISOString() // le lendemain
     await (await instance('c')).warnQuota(error)
-    assert.equal(direct.length, 2)
+    assert.deepEqual([direct.length, notices.length], [2, 2])
     await (await instance('d')).warnQuota(new Error('autre'))
-    assert.equal(direct.length, 2)
+    assert.deepEqual([direct.length, notices.length], [2, 2])
   } finally {
     console.error = log
     delete db.doc
