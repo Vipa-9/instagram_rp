@@ -664,14 +664,13 @@ test('quota épuisé : un message privé et une annonce par jour, quelle que soi
   assert.deepEqual(at('2026-12-28T07:59:00Z'), ['2026-12-27T08:00:00.000Z', '2026-12-28T08:00:00.000Z'])
   assert.deepEqual(at('2027-03-14T18:00:00Z'), ['2027-03-14T08:00:00.000Z', '2027-03-15T07:00:00.000Z']) // heure d'été
 
-  const pause = (time) => pauseText(quotaDay(Date.parse(time)).end, Date.parse(time))
-  assert.equal(pause('2026-12-29T19:39:00Z'), ` jusqu'à demain, vers 9h.**
+  const pause = (time) => pauseText(quotaDay(Date.parse(time)).end)
+  assert.equal(pause('2026-12-29T19:39:00Z'), ` jusqu'au mercredi 30 décembre à 09:00.**
 On a atteint la limite gratuite du jour. Vos comptes et vos publications ne sont pas perdus.
-D'ici là, évitez de publier, de mettre des stories ou de recharger le site : le bot n'annoncerait rien. Gardez vos posts prêts pour demain !`)
-  assert.match(pause('2026-12-29T22:59:00Z'), /demain, vers 9h.*pour demain !$/s)
-  assert.match(pause('2026-12-29T23:00:00Z'), /ce matin, vers 9h.*pour tout à l'heure !$/s) // minuit à Bruxelles
-  assert.match(pause('2026-12-30T08:01:00Z'), /demain, vers 9h/)
-  assert.match(pause('2027-03-20T19:00:00Z'), /demain, vers 8h/) // heure d'été aux États-Unis seulement
+D'ici là, évitez de publier, de mettre des stories ou de recharger le site : le bot n'annoncerait rien. Gardez vos posts prêts pour le retour du site !`)
+  assert.match(pause('2026-12-30T02:00:00Z'), /au mercredi 30 décembre à 09:00/) // après minuit : le jour même
+  assert.match(pause('2026-12-31T19:00:00Z'), /au vendredi 1er janvier à 09:00/)
+  assert.match(pause('2027-03-20T19:00:00Z'), /au dimanche 21 mars à 08:00/) // heure d'été aux États-Unis seulement
 
   const error = Object.assign(new Error('Quota exceeded.'), { code: 8 })
   const logs = []
@@ -706,7 +705,7 @@ D'ici là, évitez de publier, de mettre des stories ou de recharger le site : l
     // Le site, un bouton Discord et le passage régulier, chacun de son côté.
     await assert.rejects(fromSite('ana', { action: 'story', cid: ana, id: 'story00000000000009' }), /Quota/)
     await wait('alerte', () => direct.length && notices.length)
-    assert.match(notices[0].content, /^⚠️ \*\*Le site Instagram est en pause jusqu'à (demain|ce matin), vers \d+h\.\*\*\n/)
+    assert.match(notices[0].content, /^⚠️ \*\*Le site Instagram est en pause jusqu'au .+ à \d\d:\d\d\.\*\*\n/)
     assert.match(direct[0].content, /Quota Firebase épuisé.*Retour prévu : .*heure de Bruxelles/s)
     await Promise.all([1, 2, 3].map(async (n) => (await instance(n)).warnQuota(error)))
     direct[0].nonce = notices[0].nonce = null // quelques minutes plus tard, Discord a oublié le nonce

@@ -9,7 +9,10 @@ const TITLE = '⚠️ **Quota Firebase épuisé**'
 const PAUSE = '⚠️ **Le site Instagram est en pause'
 const isQuota = (error) => error?.code === 8 && /quota/i.test(error.message)
 
-const brussels = (time, options) => new Intl.DateTimeFormat('fr-BE', { timeZone: 'Europe/Brussels', ...options }).format(time)
+// « mercredi 30 décembre à 09:00 », heure de Bruxelles.
+const backAt = (time) => new Intl.DateTimeFormat('fr-BE', {
+  timeZone: 'Europe/Brussels', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+}).format(time).replace(' 1 ', ' 1er ')
 
 // Le quota repart à minuit, heure du Pacifique.
 const pacificHour = (time) => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }).format(time))
@@ -37,19 +40,13 @@ async function warnAdmin({ start, end }) {
   const recipient = process.env.DISCORD_ADMIN_ID
   if (!recipient) throw new Error('DISCORD_ADMIN_ID n\'est pas renseigné : personne n\'est prévenu en privé.')
   const { id } = await api('POST', '/users/@me/channels', { recipient_id: recipient })
-  const back = brussels(end, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
-  await sendDaily(id, TITLE, `\nLe site et le bot ne peuvent plus lire la base. Retour prévu : ${back} (heure de Bruxelles).\nLes stories et publications faites d'ici là ne seront pas annoncées sur Discord.`, { nonce: 'quota', start, limit: 20 })
+  await sendDaily(id, TITLE, `\nLe site et le bot ne peuvent plus lire la base. Retour prévu : ${backAt(end)} (heure de Bruxelles).\nLes stories et publications faites d'ici là ne seront pas annoncées sur Discord.`, { nonce: 'quota', start, limit: 20 })
 }
 
-// L'annonce aux joueurs. Entre minuit et le retour du site, « demain » devient « ce matin ».
-export function pauseText(end, now = Date.now()) {
-  const day = (time) => brussels(time, { dateStyle: 'short' })
-  const today = day(end) === day(now)
-  const hour = Number(brussels(end, { hour: 'numeric' }).match(/\d+/)[0])
-  return ` jusqu'à ${today ? 'ce matin' : 'demain'}, vers ${hour}h.**
+// L'annonce aux joueurs.
+export const pauseText = (end) => ` jusqu'au ${backAt(end)}.**
 On a atteint la limite gratuite du jour. Vos comptes et vos publications ne sont pas perdus.
-D'ici là, évitez de publier, de mettre des stories ou de recharger le site : le bot n'annoncerait rien. Gardez vos posts prêts pour ${today ? 'tout à l\'heure' : 'demain'} !`
-}
+D'ici là, évitez de publier, de mettre des stories ou de recharger le site : le bot n'annoncerait rien. Gardez vos posts prêts pour le retour du site !`
 
 const warnPlayers = ({ start, end }) =>
   sendDaily(process.env.DISCORD_CHANNEL_ID, PAUSE, pauseText(end), { nonce: 'pause', start, limit: 100, neverEmpty: true })
