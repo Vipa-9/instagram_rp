@@ -1,12 +1,12 @@
 // Le salon Discord : un message par publication publique, tenu à jour, avec ses
-// commentaires dans un fil, un message par story en cours, et un seul fil pour tous
+// commentaires dans un fil, un message par story, et un seul fil pour tous
 // les abonnements et blocages.
 // discordPosts/{perso}_{publication}, discordComments/{publication}_{commentaire},
 // discordStories/{perso}_{story}, discordLinks/{action}_{perso}_{perso} et
 // discordThreads/abonnements retiennent quel message correspond ; aucune règle ne les
 // ouvre, donc seul le bot y accède.
 import { createHash } from 'node:crypto'
-import { FieldValue, Timestamp } from 'firebase-admin/firestore'
+import { FieldValue } from 'firebase-admin/firestore'
 import { BOT_URL, SITE_URL, isId, postUrl } from './config.js'
 import { api } from './discord-api.js'
 import { db } from './firebase.js'
@@ -97,10 +97,11 @@ function commentMessage({ author, post, comment, writer }) {
   ], 0x8e8e8e)
 }
 
-async function readPublic(cid, pid) {
+async function readPublic(cid, pid, evenPrivate = false) {
   const [post, author] = await db.getAll(postRef(cid, pid), characterRef(cid))
+  if (!post.exists || !author.exists) return null
   // Le salon est lu par tout le monde : rien d'un compte privé n'y va.
-  if (!post.exists || !author.exists || author.data().private || post.data().visibility !== 'public') return null
+  if (!evenPrivate && (author.data().private || post.data().visibility !== 'public')) return null
   return { post: { id: pid, ...post.data() }, author: { id: cid, ...author.data() } }
 }
 
@@ -288,43 +289,40 @@ function storyMessage({ id, author, story, media, shared }) {
         { type: 2, style: 5, label: 'Voir le profil', url: profileUrl(author.username) },
       ],
     },
-    text(`-# Disparaît <t:${Math.floor(story.expiresAt.toMillis() / 1000)}:R>`),
+    text(`-# Story du <t:${Math.floor(story.createdAt.toMillis() / 1000)}:f>, visible 48 h sur le site`),
   ], 0x833ab4)
 }
 
-async function readStory(cid, id) {
+// Une story annoncée reste dans le salon, pour en garder une trace, même expirée ou
+// passée en privé (`evenPrivate`) : seule une suppression l'en retire.
+async function readStory(cid, id, evenPrivate = false) {
   const [story, media, author] = await db.getAll(
     db.doc(`characters/${cid}/stories/${id}`), db.doc(`characters/${cid}/storyMedia/${id}`), characterRef(cid),
   )
   if (!story.exists || !media.exists || !author.exists) return null
-  if (author.data().private || story.data().visibility !== 'public' || story.data().expiresAt.toMillis() <= Date.now()) return null
+  if (!evenPrivate && (author.data().private || story.data().visibility !== 'public')) return null
   const found = { id, story: story.data(), media: media.data(), author: { id: cid, ...author.data() } }
-  // Publication partagée : supprimée ou passée en privé, elle emporte l'annonce de la story.
+  // Publication partagée : supprimée, elle emporte l'annonce de la story.
   const card = storyLayers(found.media).find((l) => isId(l?.cid) && isId(l.pid))
   if (!card) return found
-  const shared = await readPublic(card.cid, card.pid)
+  const shared = await readPublic(card.cid, card.pid, evenPrivate)
   return shared && { ...found, shared }
 }
 
 export async function syncStory(cid, id) {
   const ref = db.doc(`discordStories/${cid}_${id}`)
-  const [{ known, busy }, found] = await Promise.all([readKnown(ref), readStory(cid, id)])
+  const { known, busy } = await readKnown(ref)
+  const found = await readStory(cid, id, Boolean(known))
   if (!found) return known && removeMessage(ref, known)
   if (known || busy || !isRecent(found.story)) return
   const { shared } = found
-  const fields = { cid, id, expiresAt: found.story.expiresAt, ...(shared && { sharedCid: shared.author.id, sharedPid: shared.post.id }) }
+  const fields = { cid, id, ...(shared && { sharedCid: shared.author.id, sharedPid: shared.post.id }) }
   await sendOnce(ref, fields, storyMessage(found), () => readStory(cid, id))
 }
 
 async function syncSharing(field, value) {
   const sent = await db.collection('discordStories').where(field, '==', value).get()
   for (const d of sent.docs) await quietly(syncStory(d.data().cid, d.data().id))
-}
-
-// Même gardée « à la une » sur le site, une story quitte le salon après 48 h.
-export async function expireStories() {
-  const old = await db.collection('discordStories').where('expiresAt', '<=', Timestamp.now()).get()
-  for (const d of old.docs) await quietly(d.data().messageId ? removeMessage(d.ref, d.data()) : d.ref.delete())
 }
 
 // ---------- Abonnements et blocages ----------
@@ -407,7 +405,7 @@ export async function syncLink(action, cid, tid) {
 }
 
 // Après un changement de profil. Compte privé ou supprimé : tous ses messages
-// partent. Sinon, on rafraîchit seulement les derniers.
+// partent, sauf les stories d'un compte privé. Sinon, on rafraîchit seulement les derniers.
 export async function syncCharacter(cid) {
   const sent = async (name) => (await db.collection(name).where('cid', '==', cid).get()).docs.map((d) => d.data())
   const [author, posts] = await Promise.all([characterRef(cid).get(), sent('discordPosts')])
@@ -415,7 +413,7 @@ export async function syncCharacter(cid) {
   const recent = posts.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
   const list = hidden ? [...recent, ...await sent('discordComments')] : recent.slice(0, 10)
   for (const pid of new Set(list.map((d) => d.pid))) await quietly(syncPost(cid, pid))
-  if (hidden) {
+  if (!author.exists) {
     for (const { id } of await sent('discordStories')) await quietly(syncStory(cid, id))
     await syncSharing('sharedCid', cid)
   }

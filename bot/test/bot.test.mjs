@@ -84,7 +84,7 @@ const { db } = await import('../lib/firebase.js')
 const discord = await import('../api/discord.js')
 const site = await import('../api/site.js')
 const avatar = await import('../api/avatar.js')
-const { expireStories, syncCharacter, syncLink, syncPost, syncStory } = await import('../lib/channel.js')
+const { syncCharacter, syncLink, syncPost, syncStory } = await import('../lib/channel.js')
 const { addComment } = await import('../lib/insta.js')
 const { verifyToken } = await import('../lib/token.js')
 
@@ -292,7 +292,7 @@ test('commentaire : ancienne publication acceptée, compte privé jamais', async
   assert.match(shown(), /public/)
 })
 
-test('story : envoyée avec ses textes, puis retirée', async () => {
+test('story : envoyée avec ses textes, gardée après 48 h ou en privé, retirée si supprimée', async () => {
   const add = async (owner, { visibility = 'public', texte = 'Coucou' } = {}) => {
     const ref = db.collection(`characters/${owner}/stories`).doc()
     const expiresAt = new Date(Date.now() + 86_400_000)
@@ -317,18 +317,22 @@ test('story : envoyée avec ses textes, puis retirée', async () => {
 
   const second = await add(ana)
   await wait('story', () => messages.size)
-  await expireStories()
+  const past = { expiresAt: new Date(Date.now() - 1000) }
+  await second.update(past)
+  await db.doc(`characters/${ana}/storyMedia/${second.id}`).update(past)
+  await syncStory(ana, second.id)
+  await syncCharacter(ana)
   assert.equal(messages.size, 1)
-  await db.doc(`discordStories/${ana}_${second.id}`).update({ expiresAt: new Date(Date.now() - 1000) })
-  await expireStories()
-  assert.equal(messages.size, 0)
-  assert.equal((await db.collection('discordStories').get()).size, 0)
+  assert.match(shown(), /Story du <t:\d+:f>/)
 
-  await add(ana)
-  await wait('story', () => messages.size)
   await db.doc(`characters/${ana}`).update({ private: true })
-  await fromSite('ana', { action: 'perso', cid: ana })
-  await wait('compte privé', () => messages.size === 0)
+  await second.update({ visibility: 'private' })
+  await syncCharacter(ana)
+  await syncStory(ana, second.id)
+  assert.equal(messages.size, 1)
+  await db.doc(`characters/${ana}`).delete()
+  await syncCharacter(ana)
+  assert.equal(messages.size, 0)
 })
 
 test('compte privé : rien dans le salon, et abonnement exigé', async () => {
@@ -604,15 +608,20 @@ test('publication partagée en story : photo et lien, retirée avec la publicati
   await syncPost(one.c, one.p)
   assert.equal(story(), undefined)
 
-  // Auteur passé en privé, même si sa publication n'est pas dans le salon.
+  // Auteur passé en privé, puis publication supprimée, même si elle n'est pas dans le salon.
   const two = await publish('dB')
   await db.doc(`discordPosts/${two.c}_${two.p}`).delete()
   await share(two.c, two.p)
   assert.ok(story())
   await db.doc(`characters/${bob}`).update({ private: true })
   await syncCharacter(bob)
-  assert.equal(story(), undefined)
+  await syncPost(two.c, two.p)
+  assert.ok(story(), 'déjà annoncée : elle reste')
+  const before = messages.size
   await share(two.c, two.p)
+  assert.equal(messages.size, before, 'publication déjà privée : rien de nouveau')
+  await two.ref.delete()
+  await syncPost(two.c, two.p)
   assert.equal(story(), undefined)
 })
 
@@ -716,6 +725,10 @@ D'ici là, évitez de publier, de mettre des stories ou de recharger le site : l
     assert.deepEqual([direct.length, notices.length], [2, 2])
     await (await instance('d')).warnQuota(new Error('autre'))
     assert.deepEqual([direct.length, notices.length], [2, 2])
+    direct = []
+    notices = []
+    await assert.rejects((await instance('f')).checkQuota(), /Quota/)
+    assert.deepEqual([direct.length, notices.length], [1, 1], 'passage régulier')
   } finally {
     console.error = log
     delete db.doc
