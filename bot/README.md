@@ -5,10 +5,10 @@ C'est un petit projet Vercel gratuit, à part du site, qui reste sur GitHub Page
 
 - **Site → Discord** : après chaque action, le site envoie au bot l'identifiant de la publication. Le bot relit Firestore et met le salon à jour.
 - **Discord → site** : le bot écrit dans Firestore avec une clé de compte de service. Elle contourne `firestore.rules` : c'est `lib/insta.js` qui vérifie les droits.
-- **Comptes privés** : leurs publications ne vont jamais dans le salon. Un compte qui devient privé en est retiré.
+- **Comptes privés** : leurs publications ne vont jamais dans le salon. Un compte qui devient privé en est retiré, sauf ses stories déjà annoncées.
 - **Abonnements, blocages et déblocages** : annoncés dans un seul fil du salon, y compris ceux des comptes privés, une fois la demande acceptée.
   L'annonce reste après un désabonnement, qui n'est pas annoncé, ou un déblocage, annoncé à la suite. Si le lien est refait, la nouvelle annonce remplace l'ancienne.
-- **Stories** : celles des comptes publics arrivent dans le salon, avec leurs textes écrits sous la photo. Une publication partagée en story y apparaît avec sa photo et un lien ; supprimée ou passée en privé, elle retire l'annonce. Une tâche planifiée (`api/expiration.js`) les retire après 48 h, à une demi-heure ou trois quarts d'heure près.
+- **Stories** : celles des comptes publics arrivent dans le salon, avec leurs textes écrits sous la photo. Une publication partagée en story y apparaît avec sa photo et un lien ; supprimée, elle retire l'annonce. L'annonce reste dans le salon pour garder une trace, même après 48 h ou si le compte passe en privé ; seule la suppression de la story ou du perso la retire.
   Le bouton ❤️ répond en privé et n'affiche aucun compteur : sur le site, seul l'auteur voit les j'aime de sa story.
 
 Aucune règle ni index Firestore à redéployer.
@@ -60,6 +60,6 @@ puis autorise ce rôle dans Paramètres du serveur > Intégrations.
   Sans les droits sur les fils, ces annonces ne sont pas envoyées.
 - Les publications d'avant l'arrivée du bot n'y sont pas envoyées.
 - Si le bot est en panne, le site continue de marcher, mais le salon peut prendre du retard. Un ❤️ ou un commentaire remet la publication à jour.
-- Quand le quota gratuit de Firebase est épuisé, le bot l'annonce une fois par jour dans le salon et prévient `DISCORD_ADMIN_ID` en message privé.
+- Quand le quota gratuit de Firebase est épuisé, le bot l'annonce une fois par jour dans le salon et prévient `DISCORD_ADMIN_ID` en message privé. Une tâche planifiée (`api/quota.js`) le vérifie toutes les 30 minutes, même si personne n'utilise le bot.
   Il lui faut le droit *Voir les anciens messages* : sans lui, il ne peut pas savoir si l'annonce du jour est déjà partie, et ne l'envoie pas dans le salon.
 - `npm test` lance les tests sur l'émulateur Firebase (il faut Java 21 ou plus récent), sans toucher aux vraies données.

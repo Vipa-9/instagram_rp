@@ -3,6 +3,7 @@
 // Discord eux-mêmes qui disent si l'alerte du jour est déjà partie, d'une instance
 // Vercel à l'autre.
 import { api } from './discord-api.js'
+import { db } from './firebase.js'
 
 const HOUR = 3_600_000
 const TITLE = '⚠️ **Quota Firebase épuisé**'
@@ -68,4 +69,15 @@ export async function warnQuota(error) {
       console.error('[quota] alerte non envoyée', failure)
     }
   }))
+}
+
+// Une seule lecture, qui échoue si le quota est épuisé : l'alerte part alors même si
+// personne n'utilise le bot.
+export async function checkQuota() {
+  try {
+    await db.doc('discordThreads/abonnements').get()
+  } catch (error) {
+    await warnQuota(error)
+    throw error
+  }
 }
